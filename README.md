@@ -22,6 +22,13 @@ release deployment path. This is not currently released on the play store and ma
 
 ![Reading an article](docs/article-screenshot.png "Application screenshot")
 
+## Miniflux compatibility
+
+Brooklet requires Miniflux 2.3.2 or newer. With Miniflux 2.3.6 or newer, the
+Android reader’s article menu also offers **Manage public link** to share the
+server’s copy of an article or revoke a previously created link. **Share URL**
+shares the original article URL on all supported versions.
+
 ## Security and privacy model
 
 Brooklet requires HTTPS for configured Miniflux and Karakeep services. Their

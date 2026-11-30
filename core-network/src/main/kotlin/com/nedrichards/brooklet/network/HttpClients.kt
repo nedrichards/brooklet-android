@@ -29,11 +29,29 @@ class MinifluxClient(
 
     suspend fun validate(): ServerIdentity {
         val user = get<UserDto>("v1/me")
-        val version = get<VersionDto>("v1/version")
+        val version = version()
         if (semanticParts(version.version) < semanticParts("2.3.2")) {
             throw ApiException(0, "Miniflux ${version.version} is unsupported; Brooklet requires 2.3.2 or newer", FailureKind.UNSUPPORTED_SERVER)
         }
         return ServerIdentity(user, version)
+    }
+
+    private suspend fun version(): VersionDto = get("v1/version")
+
+    suspend fun supportsPublicSharing(): Boolean =
+        semanticParts(version().version) >= semanticParts("2.3.6")
+
+    suspend fun shareEntry(entryId: Long): String {
+        require(entryId > 0) { "Entry id must be positive" }
+        val share = postEmpty<ShareEntryDto>("v1/entries/$entryId/share")
+        require(share.code.isNotBlank()) { "Miniflux returned an empty share code" }
+        return base.newBuilder().query(null).fragment(null)
+            .addPathSegment("share").addPathSegment(share.code).build().toString()
+    }
+
+    suspend fun unshareEntry(entryId: Long) {
+        require(entryId > 0) { "Entry id must be positive" }
+        request<Unit>(Request.Builder().url(url("v1/entries/$entryId/share")).delete().authenticated().build())
     }
 
     suspend fun categories(): List<CategoryDto> = get("v1/categories")
@@ -57,7 +75,7 @@ class MinifluxClient(
     }
     suspend fun setRead(entryIds: List<Long>, read: Boolean) = put("v1/entries", StatusMutationDto(entryIds, if (read) "read" else "unread"))
     suspend fun setStarred(entryIds: List<Long>, starred: Boolean) = put("v1/entries", StarMutationDto(entryIds, starred))
-    suspend fun saveToIntegration(entryId: Long) = postEmpty("v1/entries/$entryId/save")
+    suspend fun saveToIntegration(entryId: Long) = postEmpty<Unit>("v1/entries/$entryId/save")
     suspend fun refreshFeeds() = put<Unit>("v1/feeds/refresh", Unit)
     suspend fun subscribe(feedUrl: String, categoryId: Long?) = post<SubscriptionDto, FeedDto>("v1/feeds", SubscriptionDto(feedUrl, categoryId))
     suspend fun deleteFeed(feedId: Long) = request<Unit>(Request.Builder().url(url("v1/feeds/$feedId")).delete().authenticated().build())
@@ -71,7 +89,7 @@ class MinifluxClient(
     }
     private suspend inline fun <reified I, reified O> post(path: String, value: I): O =
         request(Request.Builder().url(url(path)).post(json.encodeToString(value).toRequestBody(JSON)).authenticated().build())
-    private suspend fun postEmpty(path: String) = request<Unit>(Request.Builder().url(url(path)).post(ByteArray(0).toRequestBody()).authenticated().build())
+    private suspend inline fun <reified T> postEmpty(path: String): T = request(Request.Builder().url(url(path)).post(ByteArray(0).toRequestBody()).authenticated().build())
 
     @OptIn(ExperimentalSerializationApi::class)
     private suspend inline fun <reified T> request(request: Request): T = withContext(Dispatchers.IO) {
@@ -87,6 +105,8 @@ class MinifluxClient(
         }
     }.build()
     companion object {
+        // Keep queued updates below the server body cap and SQLite bind limit on acknowledgement.
+        const val MUTATION_BATCH_SIZE = 900
         private val JSON = "application/json; charset=utf-8".toMediaType()
         fun requireHttps(value: String) = value.trim().trimEnd('/').toHttpUrl().also {
             require(it.isHttps) { "Service URL must use HTTPS" }

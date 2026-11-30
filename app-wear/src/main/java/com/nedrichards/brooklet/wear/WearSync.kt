@@ -172,9 +172,10 @@ class WearSyncEngine(
 
     private suspend fun push(client: MinifluxClient) {
         dao.pendingMutations().groupBy { it.field to it.desiredValue }.forEach { (key, values) ->
-            val ids = values.map { it.entryId }
-            if (key.first == "READ") client.setRead(ids, key.second) else client.setStarred(ids, key.second)
-            dao.acknowledgeMutations(ids, key.first, key.second)
+            values.map { it.entryId }.chunked(MinifluxClient.MUTATION_BATCH_SIZE).forEach { ids ->
+                if (key.first == "READ") client.setRead(ids, key.second) else client.setStarred(ids, key.second)
+                dao.acknowledgeMutations(ids, key.first, key.second)
+            }
         }
         dao.pendingKarakeep().forEach { item ->
             runCatching { client.saveToIntegration(item.entryId) }

@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -23,6 +24,41 @@ class MinifluxClientTest {
         assertEquals("ned", identity.user.username)
         assertEquals("secret", server.takeRequest().getHeader("X-Auth-Token"))
         assertEquals("/v1/version", server.takeRequest().path)
+    }
+
+    @Test fun `public sharing follows the live server version without raising the login minimum`() = runBlocking {
+        val client = client()
+        for (version in listOf("2.3.5", "2.3.6")) {
+            server.enqueue(MockResponse().setBody("""{"id":1,"username":"ned"}"""))
+            server.enqueue(MockResponse().setBody("""{"version":"$version"}"""))
+            assertEquals(version, client.validate().version.version)
+            server.enqueue(MockResponse().setBody("""{"version":"$version"}"""))
+            val supported = client.supportsPublicSharing()
+            if (version == "2.3.5") assertFalse(supported) else assertTrue(supported)
+            assertEquals("/v1/me", server.takeRequest().path)
+            assertEquals("/v1/version", server.takeRequest().path)
+            assertEquals("/v1/version", server.takeRequest().path)
+        }
+    }
+
+    @Test fun `share creates or reuses a public link and revoke deletes it`() = runBlocking {
+        val client = MinifluxClient(
+            server.url("/reader/").toString(), "secret", allowInsecureForTests = true,
+        )
+        for (code in listOf(201, 200)) {
+            server.enqueue(MockResponse().setResponseCode(code).setBody("""{"share_code":"abc123"}"""))
+            assertEquals(server.url("/reader/share/abc123").toString(), client.shareEntry(42))
+            val request = server.takeRequest()
+            assertEquals("POST", request.method)
+            assertEquals("/reader/v1/entries/42/share", request.path)
+            assertEquals("secret", request.getHeader("X-Auth-Token"))
+        }
+        server.enqueue(MockResponse().setResponseCode(204))
+        client.unshareEntry(42)
+        val request = server.takeRequest()
+        assertEquals("DELETE", request.method)
+        assertEquals("/reader/v1/entries/42/share", request.path)
+        assertEquals("secret", request.getHeader("X-Auth-Token"))
     }
 
     @Test fun `batched status and stars use update entries contract`() = runBlocking {

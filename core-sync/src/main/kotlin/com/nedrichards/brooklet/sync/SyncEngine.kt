@@ -65,9 +65,10 @@ class SyncEngine(
 
     private suspend fun pushMutations(client: MinifluxClient, accountId: Long) {
         dao.pendingMutationsForAccount(accountId).groupBy { it.field to it.desiredValue }.forEach { (key, values) ->
-            val ids = values.map { it.entryId }
-            if (key.first == "READ") client.setRead(ids, key.second) else client.setStarred(ids, key.second)
-            dao.acknowledgeMutations(accountId, ids, key.first, key.second)
+            values.map { it.entryId }.chunked(MinifluxClient.MUTATION_BATCH_SIZE).forEach { ids ->
+                if (key.first == "READ") client.setRead(ids, key.second) else client.setStarred(ids, key.second)
+                dao.acknowledgeMutations(accountId, ids, key.first, key.second)
+            }
         }
     }
 

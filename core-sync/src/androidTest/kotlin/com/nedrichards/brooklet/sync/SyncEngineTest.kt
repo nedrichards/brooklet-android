@@ -7,6 +7,7 @@ import com.nedrichards.brooklet.database.AccountEntity
 import com.nedrichards.brooklet.database.BrookletDatabase
 import com.nedrichards.brooklet.database.EntryEntity
 import com.nedrichards.brooklet.database.TokenCipher
+import com.nedrichards.brooklet.network.ApiException
 import com.nedrichards.brooklet.network.MinifluxClient
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +17,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -90,6 +92,46 @@ class SyncEngineTest {
         assertTrue(stored.read)
         assertEquals("Updated title", stored.title)
         assertEquals("<p>Cached text</p>", stored.html)
+    }
+
+    @Test fun bulkReadAcknowledgesAcceptedBatchesAndRetriesOnlyFailedWork() = runBlocking {
+        val dao = database.dao()
+        val encrypted = cipher.encrypt("test-token")
+        dao.upsertAccount(
+            AccountEntity(
+                serverUrl = server.url("/").toString(),
+                username = "nick",
+                tokenCiphertext = encrypted.ciphertext,
+                tokenIv = encrypted.iv,
+                serverVersion = "2.3.6",
+                createdAt = 0,
+            ),
+        )
+        val batchSize = MinifluxClient.MUTATION_BATCH_SIZE
+        val ids = (1L..(batchSize + 1L)).toList()
+        dao.upsertEntries(ids.map { entry(read = false).copy(id = it) })
+        dao.setReadMany(accountId = 1, entryIds = ids, read = true, now = 50)
+        server.enqueue(MockResponse().setResponseCode(204))
+        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(MockResponse().setResponseCode(204))
+        val engine = SyncEngine(
+            dao = dao,
+            cipher = cipher,
+            minifluxClient = { url, token -> MinifluxClient(url, token, allowInsecureForTests = true) },
+        )
+
+        val failure = runCatching { engine.run(pullRemoteState = false) }.exceptionOrNull()
+        assertTrue(failure is ApiException && failure.code == 503)
+        val accepted = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("entry_ids")
+        assertEquals(batchSize, accepted.length())
+        val rejectedBody = server.takeRequest().body.readUtf8()
+        val rejectedId = JSONObject(rejectedBody).getJSONArray("entry_ids").getLong(0)
+        assertEquals(listOf(rejectedId), dao.pendingMutations().map { it.entryId })
+
+        engine.run(pullRemoteState = false)
+
+        assertEquals(rejectedBody, server.takeRequest().body.readUtf8())
+        assertTrue(dao.pendingMutations().isEmpty())
     }
 
     @Test fun newerUnreadIntentSurvivesOlderReadRequestInFlight() = runBlocking {

@@ -113,13 +113,26 @@ class EntryRepository(
         scheduler.enqueueActionDelivery()
     }
 
+    suspend fun supportsPublicSharing(accountId: Long): Boolean =
+        minifluxClient(accountId).supportsPublicSharing()
+
+    suspend fun shareEntry(accountId: Long, entryId: Long): String =
+        minifluxClient(accountId).shareEntry(entryId)
+
+    suspend fun unshareEntry(accountId: Long, entryId: Long) =
+        minifluxClient(accountId).unshareEntry(entryId)
+
     /** Subscribing needs a feed refresh so Miniflux exposes its initial entries to the next pull. */
     suspend fun subscribe(accountId: Long, feedUrl: String) {
+        minifluxClient(accountId).subscribe(feedUrl, categoryId = null)
+        scheduler.enqueueManualRefresh()
+    }
+
+    private suspend fun minifluxClient(accountId: Long): MinifluxClient {
         val account = requireNotNull(dao.account()) { "No Miniflux account is configured" }
         require(account.id == accountId) { "The configured account has changed" }
         val token = TokenCipher().decrypt(TokenCipher.Encrypted(account.tokenCiphertext, account.tokenIv))
-        MinifluxClient(account.serverUrl, token).subscribe(feedUrl, categoryId = null)
-        scheduler.enqueueManualRefresh()
+        return MinifluxClient(account.serverUrl, token)
     }
 
     private fun map(row: EntryRow, includeBlocks: Boolean) = Entry(

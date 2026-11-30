@@ -27,6 +27,7 @@ import kotlinx.serialization.Serializable
     @SerialName("reading_time") val readingTime: Int = 0,
     val feed: FeedDto? = null,
 )
+@Serializable internal data class ShareEntryDto(@SerialName("share_code") val code: String)
 @Serializable data class EntriesDto(val total: Int, val entries: List<EntryDto>)
 @Serializable data class StatusMutationDto(@SerialName("entry_ids") val entryIds: List<Long>, val status: String)
 @Serializable data class StarMutationDto(@SerialName("entry_ids") val entryIds: List<Long>, val starred: Boolean)

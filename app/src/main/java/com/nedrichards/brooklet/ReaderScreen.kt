@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.MarkEmailUnread
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,6 +53,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -139,6 +141,7 @@ fun ReaderScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val online = rememberOnlineState()
+    var managePublicLink by remember(accountId, entryId) { mutableStateOf(false) }
     MarkEntryReadOnOpen(entryId, entry?.id, entry?.read) { repository.markRead(accountId, entryId, true) }
     PersistReaderPosition(
         entryId = entryId,
@@ -187,6 +190,14 @@ fun ReaderScreen(
             else -> false
         }
     }
+    if (managePublicLink) {
+        PublicLinkDialog(
+            createLink = { repository.shareEntry(accountId, entryId) },
+            revokeLink = { repository.unshareEntry(accountId, entryId) },
+            onShare = { shareUrl(context, it) },
+            onDismiss = { managePublicLink = false },
+        )
+    }
     val latestHandle by androidx.compose.runtime.rememberUpdatedState(handle)
     androidx.compose.runtime.DisposableEffect(keyboard) {
         val callback: (InputCommand) -> Boolean = { latestHandle(it) }
@@ -205,6 +216,8 @@ fun ReaderScreen(
                 onSave = save,
                 onSendToKarakeep = karakeep,
                 onShareUrl = { shareArticle(context, current) },
+                supportsPublicSharing = { repository.supportsPublicSharing(accountId) },
+                onManagePublicLink = { managePublicLink = true },
             )
         },
     ) { padding ->
@@ -324,8 +337,22 @@ internal fun ReaderTopAppBar(
     onSave: () -> Unit,
     onSendToKarakeep: () -> Unit,
     onShareUrl: () -> Unit,
+    supportsPublicSharing: suspend () -> Boolean,
+    onManagePublicLink: () -> Unit,
 ) {
     var moreActionsOpen by remember(entry.id) { mutableStateOf(false) }
+    var canSharePublicly by remember(entry.id, moreActionsOpen) { mutableStateOf(false) }
+    LaunchedEffect(entry.id, moreActionsOpen) {
+        if (moreActionsOpen) {
+            canSharePublicly = try {
+                supportsPublicSharing()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
     TopAppBar(
         title = { Text(entry.feedTitle, maxLines = 1) },
         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
@@ -353,8 +380,70 @@ internal fun ReaderTopAppBar(
                         trailingIcon = { Text(shortcuts.first { it.command == InputCommand.SHARE }.keys) },
                         onClick = { onShareUrl(); moreActionsOpen = false },
                     )
+                    if (canSharePublicly) {
+                        DropdownMenuItem(
+                            text = { Text("Manage public link") },
+                            onClick = { moreActionsOpen = false; onManagePublicLink() },
+                        )
+                    }
                 }
             }
+        },
+    )
+}
+
+@Composable
+private fun PublicLinkDialog(
+    createLink: suspend () -> String,
+    revokeLink: suspend () -> Unit,
+    onShare: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    fun updateLink(errorMessage: String, action: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        message = null
+        scope.launch {
+            try {
+                action()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                message = errorMessage
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Public Miniflux link") },
+        text = {
+            Column {
+                Text("Anyone with the link can read this article on your Miniflux server. Revoking the link disables it for everyone.")
+                message?.let { Text(it, modifier = Modifier.padding(top = 12.dp)) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy, onClick = {
+                updateLink("Could not share the public link.") {
+                    onShare(createLink())
+                    onDismiss()
+                }
+            }) { Text("Create or share link") }
+        },
+        dismissButton = {
+            TextButton(enabled = !busy, onClick = {
+                updateLink("Could not revoke the public link.") {
+                    revokeLink()
+                    message = "Public link revoked."
+                }
+            }) { Text("Revoke link") }
         },
     )
 }
@@ -550,8 +639,10 @@ internal fun openArticleInBrowser(context: Context, entry: com.nedrichards.brook
     context.startActivity(Intent(Intent.ACTION_VIEW, entry.url.toUri()))
 }
 
-internal fun shareArticle(context: Context, entry: com.nedrichards.brooklet.model.Entry) {
+internal fun shareArticle(context: Context, entry: com.nedrichards.brooklet.model.Entry) = shareUrl(context, entry.url)
+
+private fun shareUrl(context: Context, url: String) {
     context.startActivity(Intent.createChooser(
-        Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, entry.url), null,
+        Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), null,
     ))
 }

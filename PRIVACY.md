@@ -1,6 +1,6 @@
 # Brooklet privacy policy
 
-Last updated: 30 August 2026
+Last updated: 30 November 2026
 
 Brooklet is an offline-first Miniflux client. Brooklet has no Brooklet-hosted
 backend, advertising, analytics, crash-reporting, recommendation service, or
@@ -44,6 +44,12 @@ app is shown for confirmation and is sent to Miniflux only if you choose
 relevant URL is contacted directly; article image hosts may therefore see the
 device's network address as part of normal HTTPS delivery. Brooklet does not
 send this information to Brooklet maintainers.
+
+If you choose **Create or share link**, your Miniflux server makes its copy of
+the article readable by anyone with the link. Brooklet passes the public URL
+to Android’s share sheet. The link remains active after you disconnect or
+uninstall Brooklet. You can use **Revoke link** in Brooklet or unshare the
+article in Miniflux to disable it.
 
 ## Retention and deletion
 

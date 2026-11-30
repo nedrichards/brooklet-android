@@ -61,6 +61,8 @@ class InboxReaderJourneyTest {
         var save = 0
         var karakeep = 0
         var share = 0
+        var managePublicLink = 0
+        var publicSharingSupported = false
 
         compose.setContent {
             BrookletTheme(dynamicColor = false) {
@@ -72,6 +74,8 @@ class InboxReaderJourneyTest {
                     onSave = { save += 1 },
                     onSendToKarakeep = { karakeep += 1 },
                     onShareUrl = { share += 1 },
+                    supportsPublicSharing = { publicSharingSupported },
+                    onManagePublicLink = { managePublicLink += 1 },
                 )
             }
         }
@@ -84,7 +88,12 @@ class InboxReaderJourneyTest {
         compose.onNodeWithContentDescription("More article actions").performClick()
         compose.onNodeWithText("Send to Karakeep").performClick()
         compose.onNodeWithContentDescription("More article actions").performClick()
+        compose.onAllNodesWithText("Manage public link").assertCountEquals(0)
         compose.onNodeWithText("Share URL").performClick()
+
+        compose.runOnIdle { publicSharingSupported = true }
+        compose.onNodeWithContentDescription("More article actions").performClick()
+        compose.onNodeWithText("Manage public link").performClick()
 
         compose.runOnIdle {
             assertEquals(1, keepUnread)
@@ -92,6 +101,7 @@ class InboxReaderJourneyTest {
             assertEquals(1, save)
             assertEquals(1, karakeep)
             assertEquals(1, share)
+            assertEquals(1, managePublicLink)
         }
     }
 
