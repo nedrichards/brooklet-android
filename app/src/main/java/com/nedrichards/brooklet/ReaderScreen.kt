@@ -134,6 +134,7 @@ fun ReaderScreen(
     onNext: (() -> Unit)?,
     snackbarHost: @Composable () -> Unit = {},
     onUndo: () -> Unit = {},
+    sideBySide: Boolean = false,
 ) {
     val entryFlow = remember(accountId, entryId, repository) { repository.entry(accountId, entryId) }
     val entry by entryFlow.collectAsStateWithLifecycle(initialValue = null)
@@ -201,10 +202,10 @@ fun ReaderScreen(
     val latestHandle by androidx.compose.runtime.rememberUpdatedState(handle)
     androidx.compose.runtime.DisposableEffect(keyboard) {
         val callback: (InputCommand) -> Boolean = { latestHandle(it) }
-        keyboard?.content = callback
-        onDispose { if (keyboard?.content === callback) keyboard.content = null }
+        keyboard?.readerContent = callback
+        onDispose { if (keyboard?.readerContent === callback) keyboard.readerContent = null }
     }
-    LaunchedEffect(entryId) { contentFocus.requestFocus() }
+    LaunchedEffect(entryId, sideBySide) { contentFocus.requestFocus() }
     Scaffold(
         snackbarHost = snackbarHost,
         topBar = {

@@ -73,6 +73,8 @@ internal val LocalKeyboardWorkspace = staticCompositionLocalOf<KeyboardWorkspace
 
 internal class KeyboardWorkspace {
     var content: ((InputCommand) -> Boolean)? = null
+    var readerContent: ((InputCommand) -> Boolean)? = null
+    var listPaneFocused = false
     var back: () -> Unit = {}
     var global: (InputCommand) -> Boolean = { false }
     var article: (InputCommand, Entry) -> Boolean = { _, _ -> false }
@@ -90,7 +92,8 @@ internal class KeyboardWorkspace {
         if (command == InputCommand.BACK) { back(); return true }
         if (command == InputCommand.HELP) { showHelp = true; return true }
         if (controls && command in setOf(InputCommand.DOWN, InputCommand.UP, InputCommand.FIRST, InputCommand.LAST, InputCommand.OPEN, InputCommand.SPACE)) return false
-        return global(command) || content?.invoke(command) == true
+        val activeContent = if (listPaneFocused) content ?: readerContent else readerContent ?: content
+        return global(command) || activeContent?.invoke(command) == true
     }
 }
 
@@ -99,7 +102,7 @@ internal fun KeyboardWorkspaceHost(content: @Composable () -> Unit) {
     if (LocalKeyboardWorkspace.current != null) { content(); return }
     val workspace = remember { KeyboardWorkspace() }
     val rootFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { if (workspace.content == null && !workspace.editing) rootFocus.requestFocus() }
+    LaunchedEffect(Unit) { if (workspace.content == null && workspace.readerContent == null && !workspace.editing) rootFocus.requestFocus() }
     val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     SideEffect { workspace.back = { dispatcher?.onBackPressed() } }
     CompositionLocalProvider(LocalKeyboardWorkspace provides workspace) {

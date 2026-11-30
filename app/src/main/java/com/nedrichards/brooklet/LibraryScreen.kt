@@ -54,6 +54,7 @@ fun LibraryScreen(
     feeds: List<Feed>,
     padding: PaddingValues,
     floatingUiBlocked: Boolean = false,
+    handleBack: Boolean = true,
     onOpen: (Entry, List<Entry>) -> Unit,
 ) {
     var categoryId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -67,7 +68,7 @@ fun LibraryScreen(
             else -> scope = null
         }
     }
-    BackHandler(enabled = nested, onBack = goBack)
+    BackHandler(enabled = nested && handleBack, onBack = goBack)
     val countsFlow = remember(accountId, repository) { repository.libraryCounts(accountId) }
     val counts by countsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val feedEntryCounts = remember(counts) { counts.associate { it.feedId to it.total } }

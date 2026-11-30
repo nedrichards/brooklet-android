@@ -7,6 +7,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -333,6 +335,43 @@ class KeyboardJourneyTest {
         chord(Key.AltLeft, Key.PageDown)
         readerDisplayed()
         compose.onNodeWithText("Headline 2").assertIsDisplayed()
+    }
+
+    @Test fun rotatingKeepsTheOpenArticleAndAdaptsTheNavigationAndListPane() {
+        seed(6)
+        var viewport by mutableStateOf(DpSize(390.dp, 760.dp))
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as BrookletApplication
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(viewport)) {
+                BrookletTheme(dynamicColor = false) { MainShellContent(app, 1, repository, scheduler, undo) }
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("entry-6").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("bottom-navigation").assertIsDisplayed()
+        compose.onNodeWithTag("entry-6").performClick()
+        readerDisplayed("Headline 6")
+
+        compose.runOnIdle { viewport = DpSize(800.dp, 390.dp) }
+        val rail = compose.onNodeWithTag("compact-navigation-rail")
+        rail.assertIsDisplayed()
+        compose.onNodeWithTag("entry-list").assertIsDisplayed()
+        readerDisplayed("Headline 6")
+        val listBounds = compose.onNodeWithTag("entry-list").getUnclippedBoundsInRoot()
+        val readerBounds = compose.onNodeWithTag("reader-content").getUnclippedBoundsInRoot()
+        assertTrue(listBounds.right <= readerBounds.left)
+        compose.onNodeWithTag("bottom-navigation").assertDoesNotExist()
+
+        compose.runOnIdle { viewport = DpSize(560.dp, 390.dp) }
+        rail.assertIsDisplayed()
+        compose.onNodeWithTag("entry-list").assertDoesNotExist()
+        readerDisplayed("Headline 6")
+
+        compose.runOnIdle { viewport = DpSize(390.dp, 760.dp) }
+        rail.assertDoesNotExist()
+        readerDisplayed("Headline 6")
+        key(Key.Escape)
+        compose.onNodeWithTag("bottom-navigation").assertIsDisplayed()
+        compose.onNodeWithTag("reader-content").assertDoesNotExist()
     }
 
     private fun readerDisplayed(title: String? = null) {

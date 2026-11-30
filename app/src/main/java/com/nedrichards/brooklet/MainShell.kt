@@ -15,6 +15,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -62,10 +67,12 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -82,6 +89,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
@@ -288,7 +296,6 @@ private fun MainShellBody(
             keyboard.restoredIds = emptySet()
         }
     }
-    BackHandler(enabled = readerId != null) { readerId = null }
     BackHandler(enabled = settingsOpen && readerId == null) { settingsOpen = false }
     BackHandler(enabled = searchDestination != null && readerId == null) { searchDestination = null }
 
@@ -419,12 +426,12 @@ private fun MainShellBody(
             }
         }
     }
-    if (readerId != null) {
-        val activeReaderId = readerId!!
+    val reader: @Composable (Long, Boolean) -> Unit = { activeReaderId, sideBySide ->
         ReaderScreen(
             accountId = accountId,
             entryId = activeReaderId,
             repository = repository,
+            sideBySide = sideBySide,
             savePosition = { block, offset ->
                 application.saveReaderPosition(accountId, activeReaderId, block, offset)
             },
@@ -444,7 +451,6 @@ private fun MainShellBody(
             onUndo = performUndo,
             snackbarHost = { BrookletSnackbarHost(snackbar) },
         )
-        return
     }
 
     val markRead: (Entry) -> Unit = undoViewModel::markRead
@@ -495,7 +501,11 @@ private fun MainShellBody(
         }
     }
     val selectDestination: (Destination) -> Unit = { selected ->
-        if (searchDestination != null) {
+        if (readerId != null) {
+            readerId = null
+            searchDestination = null
+            destination = selected
+        } else if (searchDestination != null) {
             searchDestination = null
             destination = selected
         } else if (selected == Destination.INBOX && destination == Destination.INBOX) {
@@ -562,128 +572,163 @@ private fun MainShellBody(
                     text = { Text("Settings") },
                     trailingIcon = { Text(shortcuts.first { it.command == InputCommand.SETTINGS }.keys) },
                     leadingIcon = { Icon(Icons.Rounded.Settings, null) },
-                    onClick = { inboxActionsOpen = false; settingsOpen = true },
+                    onClick = { inboxActionsOpen = false; readerId = null; settingsOpen = true },
                 )
             }
         }
     }
 
-    // The reader temporarily replaces the originating workspace. Retain that
-    // workspace's list cursor, search, and browse scope until it returns.
-    mainContentState.SaveableStateProvider("main-content") { BoxWithConstraints(Modifier.fillMaxSize()) {
+    val workspace: @Composable (Modifier, Boolean) -> Unit = { modifier, useRail ->
         val destinationState = rememberSaveableStateHolder()
-        val useRail = maxWidth >= 600.dp
-        Row(Modifier.fillMaxSize()) {
-            if (useRail && !settingsOpen) AppRail(destination, selectDestination)
-            Scaffold(
-                modifier = Modifier.weight(1f),
-                topBar = {
-                    if (searchDestination != null) {
-                        TopAppBar(
-                            modifier = Modifier.testTag("main-top-app-bar"),
-                            title = { Text("Search ${searchDestination!!.label}") },
-                            navigationIcon = {
-                                IconButton(onClick = { searchDestination = null }) {
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Close search")
-                                }
-                            },
-                        )
-                    } else if (settingsOpen) {
-                        TopAppBar(
-                            title = { Text("Settings") },
-                            navigationIcon = {
-                                IconButton(onClick = { settingsOpen = false }) {
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
-                                }
-                            },
-                        )
-                    } else {
-                        TopAppBar(
-                            modifier = Modifier.testTag("main-top-app-bar"),
-                            title = {
-                                Text(
-                                    destination.label,
-                                    modifier = Modifier.testTag("main-top-app-bar-title"),
-                                )
-                            },
-                            actions = mainTopBarActions,
-                        )
-                    }
-                },
-                snackbarHost = { BrookletSnackbarHost(snackbar) },
-                bottomBar = { if (!useRail && !settingsOpen) AppBar(destination, selectDestination) },
-                floatingActionButton = {
-                    if (!settingsOpen && searchDestination == null && destination == Destination.LIBRARY &&
-                        !(syncActivity.userInitiated && syncActivity.isActive) &&
-                        syncActivity.state != SyncActivityState.RUNNING
-                    ) FloatingActionButton(onClick = { scheduler.enqueueManualRefresh() }) {
-                        Icon(Icons.Rounded.Refresh, "Refresh feeds")
-                    }
-                },
-            ) { padding ->
-                val activeSearchDestination = searchDestination
-                if (activeSearchDestination != null) {
-                    ArticleSearchScreen(
-                        workspaceLabel = activeSearchDestination.label,
-                        accountId = accountId,
-                        scope = when (activeSearchDestination) {
-                            Destination.INBOX -> "inbox"
-                            Destination.SAVED -> "saved"
-                            Destination.LIBRARY -> "library"
+        Scaffold(
+            modifier = modifier,
+            topBar = {
+                if (searchDestination != null) {
+                    TopAppBar(
+                        modifier = Modifier.testTag("main-top-app-bar"),
+                        title = { Text("Search ${searchDestination!!.label}") },
+                        navigationIcon = {
+                            IconButton(onClick = { searchDestination = null }) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Close search")
+                            }
                         },
-                        repository = repository,
-                        showLibraryFilters = activeSearchDestination == Destination.LIBRARY,
-                        padding = padding,
-                        floatingUiBlocked = floatingUiBlocked,
-                        onOpen = open,
                     )
                 } else if (settingsOpen) {
-                    SettingsScreen(application, accountId, padding) { message ->
-                        pendingSettingsMessage = message
-                    }
+                    TopAppBar(
+                        title = { Text("Settings") },
+                        navigationIcon = {
+                            IconButton(onClick = { settingsOpen = false }) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
+                            }
+                        },
+                    )
                 } else {
-                    destinationState.SaveableStateProvider(destination.name) {
-                        when (destination) {
-                            Destination.INBOX -> EntryList(
-                                entries = inbox,
-                                emptyText = if (syncActivity.isActive) "No unread articles cached yet" else "You’re all caught up",
-                                padding = padding,
-                                triage = true,
-                                isRefreshing = syncActivity.userInitiated && syncActivity.isActive,
-                                onRefresh = scheduler::enqueueUserSync,
-                                onRead = markRead,
-                                listState = inboxListState,
-                                onScrollToTop = jumpInboxToTop,
-                                topPulse = inboxTopPulse,
-                                onReturnFromTop = if (pendingInboxReturn != null && !floatingUiBlocked) returnToInboxPosition else null,
-                                floatingUiBlocked = floatingUiBlocked,
-                                restoredEntryIds = undoUiState.restoredEntryIds,
-                                reportNewEntries = !suppressNewEntryNotifications,
-                            ) { open(it, inbox) }
-                            Destination.SAVED -> SavedList(
-                                entries = saved,
-                                emptyText = if (syncActivity.isActive) "No saved articles cached yet" else "Nothing saved yet",
-                                padding = padding,
-                                floatingUiBlocked = floatingUiBlocked,
-                            ) { open(it, saved) }
-                            Destination.LIBRARY -> LibraryScreen(
-                                accountId = accountId,
-                                repository = repository,
-                                categories = categories,
-                                feeds = feeds,
-                                padding = padding,
-                                floatingUiBlocked = floatingUiBlocked,
-                                onOpen = open,
+                    TopAppBar(
+                        modifier = Modifier.testTag("main-top-app-bar"),
+                        title = {
+                            Text(
+                                destination.label,
+                                modifier = Modifier.testTag("main-top-app-bar-title"),
                             )
-                        }
+                        },
+                        actions = mainTopBarActions,
+                    )
+                }
+            },
+            snackbarHost = { if (readerId == null) BrookletSnackbarHost(snackbar) },
+            bottomBar = { if (!useRail && !settingsOpen) AppBar(destination, selectDestination) },
+            floatingActionButton = {
+                if (readerId == null && !settingsOpen && searchDestination == null && destination == Destination.LIBRARY &&
+                    !(syncActivity.userInitiated && syncActivity.isActive) &&
+                    syncActivity.state != SyncActivityState.RUNNING
+                ) FloatingActionButton(onClick = { scheduler.enqueueManualRefresh() }) {
+                    Icon(Icons.Rounded.Refresh, "Refresh feeds")
+                }
+            },
+        ) { padding ->
+            val activeSearchDestination = searchDestination
+            if (activeSearchDestination != null) {
+                ArticleSearchScreen(
+                    workspaceLabel = activeSearchDestination.label,
+                    accountId = accountId,
+                    scope = when (activeSearchDestination) {
+                        Destination.INBOX -> "inbox"
+                        Destination.SAVED -> "saved"
+                        Destination.LIBRARY -> "library"
+                    },
+                    repository = repository,
+                    showLibraryFilters = activeSearchDestination == Destination.LIBRARY,
+                    padding = padding,
+                    floatingUiBlocked = floatingUiBlocked,
+                    onOpen = open,
+                )
+            } else if (settingsOpen) {
+                SettingsScreen(application, accountId, padding) { message ->
+                    pendingSettingsMessage = message
+                }
+            } else {
+                destinationState.SaveableStateProvider(destination.name) {
+                    when (destination) {
+                        Destination.INBOX -> EntryList(
+                            entries = inbox,
+                            emptyText = if (syncActivity.isActive) "No unread articles cached yet" else "You’re all caught up",
+                            padding = padding,
+                            triage = true,
+                            isRefreshing = syncActivity.userInitiated && syncActivity.isActive,
+                            onRefresh = scheduler::enqueueUserSync,
+                            onRead = markRead,
+                            listState = inboxListState,
+                            onScrollToTop = jumpInboxToTop,
+                            topPulse = inboxTopPulse,
+                            onReturnFromTop = if (pendingInboxReturn != null && !floatingUiBlocked) returnToInboxPosition else null,
+                            floatingUiBlocked = floatingUiBlocked,
+                            restoredEntryIds = undoUiState.restoredEntryIds,
+                            reportNewEntries = !suppressNewEntryNotifications,
+                        ) { open(it, inbox) }
+                        Destination.SAVED -> SavedList(
+                            entries = saved,
+                            emptyText = if (syncActivity.isActive) "No saved articles cached yet" else "Nothing saved yet",
+                            padding = padding,
+                            floatingUiBlocked = floatingUiBlocked,
+                        ) { open(it, saved) }
+                        Destination.LIBRARY -> LibraryScreen(
+                            accountId = accountId,
+                            repository = repository,
+                            categories = categories,
+                            feeds = feeds,
+                            padding = padding,
+                            handleBack = readerId == null,
+                            floatingUiBlocked = floatingUiBlocked,
+                            onOpen = open,
+                        )
                     }
                 }
             }
         }
-    } }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compactLandscape = maxWidth >= 480.dp && maxWidth > maxHeight && maxHeight < 480.dp
+        val useRail = compactLandscape || maxWidth >= 600.dp
+        val activeReaderId = readerId
+        val splitReader = compactLandscape && maxWidth >= 720.dp && activeReaderId != null
+        val showWorkspace = activeReaderId == null || splitReader
+        val listPaneWidth = (maxWidth * 0.34f).coerceIn(240.dp, 300.dp)
+        val rowModifier = if (compactLandscape) {
+            Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+        } else {
+            Modifier
+        }
+        Row(rowModifier.fillMaxSize()) {
+            if (useRail && !settingsOpen && (showWorkspace || compactLandscape)) {
+                AppRail(destination, selectDestination, compact = compactLandscape)
+            }
+            DisposableEffect(splitReader) {
+                onDispose { keyboard.listPaneFocused = false }
+            }
+            // Retain the list cursor and browse scope when the reader fills the window.
+            if (showWorkspace) {
+                mainContentState.SaveableStateProvider("main-content") {
+                    val workspaceModifier = if (splitReader) {
+                        Modifier.width(listPaneWidth)
+                            .onFocusChanged { keyboard.listPaneFocused = it.hasFocus }.focusGroup()
+                    } else {
+                        Modifier.weight(1f)
+                    }
+                    workspace(workspaceModifier, useRail)
+                }
+            }
+            if (activeReaderId != null) {
+                if (splitReader) VerticalDivider()
+                Box(Modifier.weight(1f).fillMaxHeight()) { reader(activeReaderId, splitReader) }
+            }
+        }
+        // Library and search may register their own back handlers in the list pane.
+        BackHandler(enabled = activeReaderId != null) { readerId = null }
+    }
 }
 
-@Composable private fun AppBar(selected: Destination, select: (Destination) -> Unit) = NavigationBar(Modifier.keyboardControls().focusGroup()) {
+@Composable private fun AppBar(selected: Destination, select: (Destination) -> Unit) = NavigationBar(Modifier.keyboardControls().focusGroup().testTag("bottom-navigation")) {
     Destination.entries.forEach {
         NavigationBarItem(
             selected == it,
@@ -695,14 +740,19 @@ private fun MainShellBody(
     }
 }
 
-@Composable private fun AppRail(selected: Destination, select: (Destination) -> Unit) = NavigationRail(Modifier.fillMaxHeight().keyboardControls().focusGroup()) {
+@Composable
+private fun AppRail(selected: Destination, select: (Destination) -> Unit, compact: Boolean) = NavigationRail(
+    Modifier.fillMaxHeight().then(if (compact) Modifier.width(64.dp) else Modifier)
+        .keyboardControls().focusGroup()
+        .testTag(if (compact) "compact-navigation-rail" else "navigation-rail"),
+) {
     Destination.entries.forEach {
         NavigationRailItem(
             selected == it,
             { select(it) },
             { Icon(it.icon, it.label) },
             modifier = Modifier.testTag("destination-${it.name.lowercase()}"),
-            label = { Text(it.label) },
+            label = if (compact) null else ({ Text(it.label) }),
         )
     }
 }
