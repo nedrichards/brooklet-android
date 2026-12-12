@@ -46,7 +46,7 @@ internal fun KeyboardArticleList(
     val workspace = LocalKeyboardWorkspace.current
     val zone = java.time.ZoneId.systemDefault()
     val today = java.time.LocalDate.now(zone)
-    val locale = java.util.Locale.getDefault()
+    val locale = androidx.compose.ui.platform.LocalLocale.current.platformLocale
     val sections = remember(entries, zone, today, locale) { articleDateSections(entries, today, zone, locale) }
     val ids = remember(entries) { entries.map { it.id } }
     val positions = remember(sections) {
