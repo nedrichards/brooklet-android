@@ -156,7 +156,6 @@ fun ReaderScreen(
     val listState = remember(accountId, entryId) { LazyListState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val online = rememberOnlineState()
     var managePublicLink by remember(accountId, entryId) { mutableStateOf(false) }
     MarkEntryReadOnOpen(entryId, entry?.id, entry?.read) { repository.markRead(accountId, entryId, true) }
     PersistReaderPosition(
@@ -168,6 +167,8 @@ fun ReaderScreen(
     )
 
     val current = entry?.takeIf { it.id == entryId } ?: return FullScreenProgress()
+    val hasImages = remember(current.blocks) { current.blocks.any { it is DocumentBlock.Image } }
+    val online = hasImages && rememberOnlineState()
     val keyboard = LocalKeyboardWorkspace.current
     val contentFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     val density = LocalDensity.current
@@ -260,7 +261,10 @@ fun ReaderScreen(
                     Text(listOfNotNull(current.author, current.feedTitle).joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            current.blocks.forEach { block -> item { DocumentBlockView(block, current.url, online) } }
+            items(
+                count = current.blocks.size,
+                contentType = { current.blocks[it]::class },
+            ) { index -> DocumentBlockView(current.blocks[index], current.url, online) }
             item {
                 HorizontalDivider(Modifier.padding(top = 20.dp))
                 Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -316,9 +320,10 @@ internal fun PersistReaderPosition(
     LaunchedEffect(entryId, listState, restored) {
         if (!restored) return@LaunchedEffect
         snapshotFlow {
-            Triple(listState.isScrollInProgress, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
-        }.collectLatest { (scrolling, _, _) ->
-            if (!scrolling) {
+            if (listState.isScrollInProgress) null
+            else listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        }.collectLatest { position ->
+            if (position != null) {
                 delay(500)
                 checkpoint(latestSave)
             }
@@ -606,7 +611,7 @@ private fun OnlineArticleImage(block: DocumentBlock.Image, articleUrl: String, o
 @Composable
 private fun rememberOnlineState(): Boolean {
     val context = LocalContext.current
-    return produceState(initialValue = context.isOnline(), context) {
+    return produceState(initialValue = remember(context) { context.isOnline() }, context) {
         val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) { value = context.isOnline() }
