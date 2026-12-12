@@ -42,17 +42,24 @@ abstract class BrookletDao {
                 entriesById(accountId, rows.map { it.id })
             }.associateBy { it.accountId to it.id }
             writeEntries(batch.map { incoming ->
-                val old = previous[incoming.accountId to incoming.id]
-                incoming.copy(
-                    searchTitle = ArticleSearchText.normalize(incoming.title),
-                    searchAuthor = ArticleSearchText.normalize(incoming.author.orEmpty()),
-                    searchBody = if (old?.html == incoming.html && old.searchVersion == ArticleSearchText.VERSION)
-                        old.searchBody else ArticleSearchText.body(incoming.html),
-                    searchVersion = ArticleSearchText.VERSION,
-                )
+                indexedEntry(incoming, previous[incoming.accountId to incoming.id])
             })
         }
     }
+
+    private fun indexedEntry(incoming: EntryEntity, old: EntryEntity?) = incoming.copy(
+        searchTitle = ArticleSearchText.normalize(incoming.title),
+        searchAuthor = ArticleSearchText.normalize(incoming.author.orEmpty()),
+        searchBody = if (old?.html == incoming.html && old.searchVersion == ArticleSearchText.VERSION)
+            old.searchBody else ArticleSearchText.body(incoming.html),
+        searchVersion = ArticleSearchText.VERSION,
+    )
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM entries WHERE accountId = :accountId AND searchVersion < :version)
+            OR EXISTS(SELECT 1 FROM feeds WHERE accountId = :accountId AND searchVersion < :version)
+    """)
+    abstract suspend fun needsSearchPreparation(accountId: Long, version: Int = ArticleSearchText.VERSION): Boolean
 
     @Query("SELECT * FROM entries WHERE accountId = :accountId AND searchVersion < :version LIMIT 100")
     abstract suspend fun entriesNeedingSearchText(accountId: Long, version: Int = ArticleSearchText.VERSION): List<EntryEntity>
@@ -337,7 +344,13 @@ abstract class BrookletDao {
                 searchVersion = existing?.searchVersion ?: 0,
             )
         }.filter { incoming -> incoming != local[incoming.id] }
-        if (changed.isNotEmpty()) upsertEntries(changed)
+        if (changed.isNotEmpty()) {
+            // Reuse the snapshot already read above, including its indexed body.
+            val indexed = withContext(Dispatchers.Default) {
+                changed.map { indexedEntry(it, local[it.id]) }
+            }
+            writeEntries(indexed)
+        }
     }
 
     @Transaction
