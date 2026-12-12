@@ -57,6 +57,20 @@ class KeyboardJourneyTest {
         undo = InboxUndoViewModel(1, repository, SavedStateHandle())
     }
 
+    @Test fun missingReaderArticleHasAWayBack() {
+        var back = false
+        compose.setContent {
+            BrookletTheme(dynamicColor = false) {
+                ReaderScreen(1, 42, repository, { _, _ -> }, { back = true }, {}, null, null)
+            }
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("This article is no longer available").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Back").performClick()
+        compose.runOnIdle { assertTrue(back) }
+    }
+
     @Test fun readerQueuesBookmarkUsingSavedDeliveryRoute() {
         seed(1)
         runBlocking {

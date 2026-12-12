@@ -8,6 +8,15 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.runtime.key
+import kotlinx.coroutines.flow.map
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onKeyEvent
@@ -136,6 +145,8 @@ private val articleTextCache = object : LruCache<ArticleTextKey, AnnotatedString
             .coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
 }
 
+private data class ReaderSnapshot(val entry: com.nedrichards.brooklet.model.Entry?)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReaderScreen(
@@ -151,22 +162,35 @@ fun ReaderScreen(
     onUndo: () -> Unit = {},
     sideBySide: Boolean = false,
 ) {
-    val entryFlow = remember(accountId, entryId, repository) { repository.entry(accountId, entryId) }
-    val entry by entryFlow.collectAsStateWithLifecycle(initialValue = null)
+    val snapshot = key(accountId, entryId, repository) {
+        val entryFlow = remember { repository.entry(accountId, entryId).map(::ReaderSnapshot) }
+        entryFlow.collectAsStateWithLifecycle(initialValue = null).value
+    } ?: return FullScreenProgress()
+    val current = snapshot.entry
+    if (current == null) {
+        Column(
+            Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("This article is no longer available", style = MaterialTheme.typography.titleMedium)
+            FilledTonalButton(onClick = onBack) { Text("Back") }
+        }
+        return
+    }
     val listState = remember(accountId, entryId) { LazyListState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var managePublicLink by remember(accountId, entryId) { mutableStateOf(false) }
-    MarkEntryReadOnOpen(entryId, entry?.id, entry?.read) { repository.markRead(accountId, entryId, true) }
+    MarkEntryReadOnOpen(entryId, current.id, current.read) { repository.markRead(accountId, entryId, true) }
     PersistReaderPosition(
         entryId = entryId,
-        loadedEntryId = entry?.id,
+        loadedEntryId = current.id,
         listState = listState,
         loadPosition = { repository.position(accountId, entryId).first() },
         savePosition = savePosition,
     )
 
-    val current = entry?.takeIf { it.id == entryId } ?: return FullScreenProgress()
     val hasImages = remember(current.blocks) { current.blocks.any { it is DocumentBlock.Image } }
     val online = hasImages && rememberOnlineState()
     val keyboard = LocalKeyboardWorkspace.current
@@ -228,61 +252,71 @@ fun ReaderScreen(
         }
     }
     CompositionLocalProvider(LocalUriHandler provides links) {
-    Scaffold(
-        snackbarHost = snackbarHost,
-        topBar = {
-            ReaderTopAppBar(
-                entry = current,
-                onBack = onBack,
-                onKeepUnread = keepUnread,
-                onOpenInBrowser = { openArticleInBrowser(context, current) },
-                onSave = save,
-                onSendToKarakeep = karakeep,
-                onShareUrl = { shareArticle(context, current) },
-                supportsPublicSharing = { repository.supportsPublicSharing(accountId) },
-                onManagePublicLink = { managePublicLink = true },
-            )
-        },
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-        LazyColumn(
-            Modifier.widthIn(max = BrookletWidths.reading).fillMaxWidth().align(Alignment.TopCenter).testTag("reader-content")
-                .focusRequester(contentFocus).onKeyEvent { event ->
-                    val command = shortcutCommand(event)
-                    if (command == null) false
-                    else if (event.nativeKeyEvent.repeatCount > 0 && command !in repeatingCommands) true
-                    else latestHandle(command)
-                }.focusable(),
-            state = listState,
-        ) {
-            item {
-                Column(Modifier.padding(horizontal = BrookletSpacing.screenCompact, vertical = 14.dp)) {
-                    Text(current.title, style = MaterialTheme.typography.headlineSmall)
-                    Text(listOfNotNull(current.author, current.feedTitle).joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            items(
-                count = current.blocks.size,
-                contentType = { current.blocks[it]::class },
-            ) { index -> DocumentBlockView(current.blocks[index], current.url, online) }
-            item {
-                HorizontalDivider(Modifier.padding(top = 20.dp))
-                Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    FilledTonalButton(onClick = { onPrevious?.invoke() }, enabled = onPrevious != null) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Previous")
+        Scaffold(
+            snackbarHost = snackbarHost,
+            topBar = {
+                ReaderTopAppBar(
+                    entry = current,
+                    onBack = onBack,
+                    onKeepUnread = keepUnread,
+                    onOpenInBrowser = { openArticleInBrowser(context, current) },
+                    onSave = save,
+                    onSendToKarakeep = karakeep,
+                    onShareUrl = { shareArticle(context, current) },
+                    supportsPublicSharing = { repository.supportsPublicSharing(accountId) },
+                    onManagePublicLink = { managePublicLink = true },
+                )
+            },
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                LazyColumn(
+                    Modifier.widthIn(max = BrookletWidths.reading).fillMaxWidth().align(Alignment.TopCenter).testTag("reader-content")
+                        .focusRequester(contentFocus).onKeyEvent { event ->
+                            val command = shortcutCommand(event)
+                            if (command == null) false
+                            else if (event.nativeKeyEvent.repeatCount > 0 && command !in repeatingCommands) true
+                            else latestHandle(command)
+                        }.focusable(),
+                    state = listState,
+                ) {
+                    item {
+                        Column(Modifier.padding(horizontal = BrookletSpacing.screenCompact, vertical = 14.dp)) {
+                            Text(current.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+                            val byline = listOfNotNull(
+                                current.author?.takeIf { it.isNotBlank() },
+                                current.feedTitle.takeIf { it.isNotBlank() },
+                                current.readingMinutes.takeIf { it > 0 }?.let { "$it min read" },
+                            )
+                            if (byline.isNotEmpty()) {
+                                Text(
+                                    byline.joinToString(" · "), Modifier.padding(top = 6.dp),
+                                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
-                    FilledTonalButton(onClick = { onNext?.invoke() }, enabled = onNext != null) {
-                        Text("Next")
-                        Spacer(Modifier.width(8.dp))
-                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, null)
+                    items(
+                        count = current.blocks.size,
+                        contentType = { current.blocks[it]::class },
+                    ) { index -> DocumentBlockView(current.blocks[index], current.url, online) }
+                    item {
+                        HorizontalDivider(Modifier.padding(top = 20.dp))
+                        FlowRow(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            FilledTonalButton(onClick = { onPrevious?.invoke() }, enabled = onPrevious != null) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Previous")
+                            }
+                            FilledTonalButton(onClick = { onNext?.invoke() }, enabled = onNext != null) {
+                                Text("Next")
+                                Spacer(Modifier.width(8.dp))
+                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, null)
+                            }
+                        }
                     }
                 }
             }
         }
-        }
-    }
     }
 }
 
@@ -382,7 +416,7 @@ internal fun ReaderTopAppBar(
         }
     }
     TopAppBar(
-        title = { Text(entry.feedTitle, maxLines = 1) },
+        title = { Text(entry.feedTitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
         actions = {
             IconButton(onClick = onKeepUnread) { Icon(Icons.Rounded.MarkEmailUnread, "Keep unread") }
@@ -479,9 +513,15 @@ private fun PublicLinkDialog(
 @Composable
 private fun DocumentBlockView(block: DocumentBlock, articleUrl: String, online: Boolean) {
     when (block) {
-        is DocumentBlock.Heading -> RichArticleText(block.html, block.text, articleUrl, Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 6.dp), if (block.level <= 2) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge)
+        is DocumentBlock.Heading -> RichArticleText(block.html, block.text, articleUrl, Modifier.semantics { heading() }.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 6.dp), if (block.level <= 2) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge)
         is DocumentBlock.Paragraph -> RichArticleText(block.html, block.text, articleUrl, Modifier.padding(horizontal = 20.dp, vertical = 7.dp), MaterialTheme.typography.bodyLarge)
-        is DocumentBlock.Quote -> RichArticleText(block.html, block.text, articleUrl, Modifier.padding(horizontal = 32.dp, vertical = 12.dp), MaterialTheme.typography.bodyLarge)
+        is DocumentBlock.Quote -> RichArticleText(
+            block.html, block.text, articleUrl,
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)
+                .background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.medium)
+                .padding(12.dp),
+            MaterialTheme.typography.bodyLarge,
+        )
         is DocumentBlock.Code -> Text(block.text, fontFamily = FontFamily.Monospace, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).background(MaterialTheme.colorScheme.surfaceContainer).padding(12.dp))
         is DocumentBlock.ListItem -> Row(Modifier.padding(start = (24 + block.depth.coerceAtMost(12) * 16).dp, end = 24.dp, top = 3.dp, bottom = 3.dp)) { Text(block.ordinal?.let { "$it. " } ?: if (block.ordered) "1. " else "• ", fontWeight = FontWeight.Bold); RichArticleText(block.html, block.text, articleUrl, Modifier.weight(1f), MaterialTheme.typography.bodyLarge) }
         is DocumentBlock.Caption -> RichArticleText(block.html, block.text, articleUrl, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), MaterialTheme.typography.labelMedium)
