@@ -1,5 +1,6 @@
 package com.nedrichards.brooklet.wear
 
+import com.nedrichards.brooklet.network.serviceError
 import android.content.Context
 import androidx.wear.tiles.TileService
 import androidx.work.BackoffPolicy
@@ -82,7 +83,7 @@ class WearSyncEngine(
             throw cancelled
         } catch (error: Throwable) {
             val reconnect = error is ApiException && error.kind == FailureKind.AUTHENTICATION
-            state(if (reconnect) "RECONNECT_REQUIRED" else "ERROR", error = safeError(error))
+            state(if (reconnect) "RECONNECT_REQUIRED" else "ERROR", error = serviceError(error))
             throw error
         }
     }
@@ -105,7 +106,7 @@ class WearSyncEngine(
             throw cancelled
         } catch (error: Throwable) {
             val reconnect = error is ApiException && error.kind == FailureKind.AUTHENTICATION
-            state(if (reconnect) "RECONNECT_REQUIRED" else "ERROR", error = safeError(error))
+            state(if (reconnect) "RECONNECT_REQUIRED" else "ERROR", error = serviceError(error))
             throw error
         }
     }
@@ -182,7 +183,7 @@ class WearSyncEngine(
                 .onSuccess { dao.acknowledgeKarakeep(item.entryId) }
                 .onFailure { error ->
                     if (error is CancellationException) throw error
-                    dao.recordKarakeepFailure(item.entryId, safeError(error))
+                    dao.recordKarakeepFailure(item.entryId, serviceError(error))
                     if (error is java.io.IOException || error is ApiException && error.kind == FailureKind.RETRYABLE) throw error
                 }
         }
@@ -225,7 +226,6 @@ class WearSyncEngine(
         )
     }
 
-    private fun safeError(error: Throwable) = error.message?.take(240) ?: error::class.simpleName ?: "Sync failed"
 }
 
 class WearSyncScheduler(context: Context) {
@@ -314,6 +314,11 @@ class WearSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 if (intent.retries && error.kind == FailureKind.RETRYABLE) Result.retry() else Result.failure()
             } catch (_: java.io.IOException) {
                 if (intent.retries) Result.retry() else Result.success()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The engine already stored a safe diagnostic. Keep raw response data out of worker logs.
+                Result.failure()
             }
         } finally {
             WearSyncScheduler(applicationContext).requestTileUpdate()

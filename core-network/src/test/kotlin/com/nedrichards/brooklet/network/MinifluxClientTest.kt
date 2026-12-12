@@ -148,4 +148,14 @@ class MinifluxClientTest {
         job.cancelAndJoin()
         assertTrue(cancelled.await(1, TimeUnit.SECONDS))
     }
+
+    @Test fun diagnosticsNeverIncludeResponseOrCredentialDetails() {
+        val detail = "private-token-and-response"
+        for (error in listOf(java.io.IOException(detail), IllegalArgumentException(detail),
+            kotlinx.serialization.SerializationException(detail), IllegalStateException(detail),
+            ApiException(401, detail, com.nedrichards.brooklet.model.FailureKind.AUTHENTICATION))) {
+            assertFalse(serviceError(error).contains(detail))
+        }
+        assertTrue(runCatching { MinifluxClient("https://example.com/?key=secret", "test") }.isFailure)
+    }
 }

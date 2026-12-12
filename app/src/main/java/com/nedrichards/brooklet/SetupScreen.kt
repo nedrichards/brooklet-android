@@ -1,5 +1,6 @@
 package com.nedrichards.brooklet
 
+import com.nedrichards.brooklet.network.serviceError
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,24 +63,27 @@ fun SetupScreen(application: BrookletApplication) {
     val focusManager = LocalFocusManager.current
     val canSubmit = !working && server.isNotBlank() && token.isNotBlank()
     val submit = {
-        if (canSubmit) {
+        if (canSubmit && !working) {
+            val address = server.trim().trimEnd('/')
+            val credential = token.trim()
+            working = true
             focusManager.clearFocus()
             scope.launch {
-                working = true
                 error = null
                 runCatching {
-                    val client = MinifluxClient(server, token)
+                    val client = MinifluxClient(address, credential)
                     val identity = client.validate()
-                    val cipher = TokenCipher()
-                    val encrypted = cipher.encrypt(token)
+                    val encrypted = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        TokenCipher().encrypt(credential)
+                    }
                     application.database.dao().upsertAccount(AccountEntity(
-                        serverUrl = server.trim().trimEnd('/'), username = identity.user.username,
+                        serverUrl = address, username = identity.user.username,
                         tokenCiphertext = encrypted.ciphertext, tokenIv = encrypted.iv,
                         serverVersion = identity.version.version, createdAt = System.currentTimeMillis(),
                     ))
                     application.scheduler.ensurePeriodic()
                     application.scheduler.enqueueForegroundSync()
-                }.onFailure { error = it.message ?: "Could not connect to Miniflux" }
+                }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else error = serviceError(it) }
                 working = false
             }
         }
@@ -110,6 +114,7 @@ fun SetupScreen(application: BrookletApplication) {
                 } else false
             },
             label = { Text("Miniflux HTTPS URL") },
+            enabled = !working,
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
             keyboardActions = KeyboardActions(onNext = { tokenFocus.requestFocus() }),
@@ -125,6 +130,7 @@ fun SetupScreen(application: BrookletApplication) {
                 } else false
             },
             label = { Text("API token") },
+            enabled = !working,
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),

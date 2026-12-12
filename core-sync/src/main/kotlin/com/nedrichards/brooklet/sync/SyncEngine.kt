@@ -1,5 +1,6 @@
 package com.nedrichards.brooklet.sync
 
+import com.nedrichards.brooklet.network.serviceError
 import com.nedrichards.brooklet.database.BrookletDao
 import com.nedrichards.brooklet.database.CategoryEntity
 import com.nedrichards.brooklet.database.EntryEntity
@@ -58,7 +59,7 @@ class SyncEngine(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
-            state(account.id, "ERROR", error = error.message?.take(240) ?: error::class.simpleName ?: "Sync failed")
+            state(account.id, "ERROR", error = serviceError(error))
             throw error
         }
     }
@@ -91,7 +92,7 @@ class SyncEngine(
             }.onSuccess { dao.acknowledgeKarakeep(pending.id, clock()) }
                 .onFailure { error ->
                     if (error is CancellationException) throw error
-                    dao.recordKarakeepFailure(pending.id, if (error is IllegalStateException) "NEEDS_ATTENTION" else "QUEUED", error.message ?: "Delivery failed")
+                    dao.recordKarakeepFailure(pending.id, if (error is IllegalStateException) "NEEDS_ATTENTION" else "QUEUED", serviceError(error))
                     if (error is java.io.IOException || error is com.nedrichards.brooklet.network.ApiException && error.kind == com.nedrichards.brooklet.model.FailureKind.RETRYABLE) throw error
                 }
         }

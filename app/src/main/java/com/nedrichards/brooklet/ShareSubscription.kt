@@ -1,5 +1,6 @@
 package com.nedrichards.brooklet
 
+import com.nedrichards.brooklet.network.serviceError
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
@@ -109,7 +110,7 @@ fun SubscribeScreen(application: BrookletApplication, accountId: Long, url: Stri
                             error = null
                             runCatching { application.repository.subscribe(accountId, url) }
                                 .onSuccess { onDismiss() }
-                                .onFailure { error = it.message ?: "Could not subscribe to this URL" }
+                                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else error = serviceError(it) }
                             working = false
                         }
                     },

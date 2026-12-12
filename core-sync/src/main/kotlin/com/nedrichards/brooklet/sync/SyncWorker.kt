@@ -56,6 +56,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             }
         } catch (_: java.io.IOException) {
             if (intent.retriesTransientFailure) Result.retry() else Result.success()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The engine already stored a safe diagnostic. Keep raw response data out of worker logs.
+            Result.failure()
         }
     }
 

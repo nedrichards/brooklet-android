@@ -134,8 +134,10 @@ class EntryRepository(
     private suspend fun minifluxClient(accountId: Long): MinifluxClient {
         val account = requireNotNull(dao.account()) { "No Miniflux account is configured" }
         require(account.id == accountId) { "The configured account has changed" }
-        val token = TokenCipher().decrypt(TokenCipher.Encrypted(account.tokenCiphertext, account.tokenIv))
-        return MinifluxClient(account.serverUrl, token)
+        return kotlinx.coroutines.withContext(Dispatchers.IO) {
+            val token = TokenCipher().decrypt(TokenCipher.Encrypted(account.tokenCiphertext, account.tokenIv))
+            MinifluxClient(account.serverUrl, token)
+        }
     }
 
     private fun map(row: EntryRow, includeBlocks: Boolean) = Entry(

@@ -65,7 +65,9 @@ class WearProvisioningController(private val context: Context) {
         val request = requireNotNull(requests[nodeId]) { "The watch setup request has expired" }
         require(System.currentTimeMillis() - request.issuedAtEpochMillis <= REQUEST_LIFETIME_MS) { "The watch setup request has expired" }
         val account = requireNotNull((context.applicationContext as BrookletApplication).database.dao().account())
-        val token = TokenCipher().decrypt(TokenCipher.Encrypted(account.tokenCiphertext, account.tokenIv))
+        val token = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            TokenCipher().decrypt(TokenCipher.Encrypted(account.tokenCiphertext, account.tokenIv))
+        }
         val payload = WearProvisioningV1(request.nonce, account.serverUrl, token, account.createdAt.coerceAtLeast(1))
         update(nodeId, pending.value.firstOrNull { it.nodeId == nodeId }?.displayName ?: "Brooklet watch", "Sending securely")
         Wearable.getMessageClient(context).sendMessage(nodeId, WEAR_PROVISIONING_PATH, json.encodeToString(WearProvisioningV1.serializer(), payload).encodeToByteArray()).awaitResult()

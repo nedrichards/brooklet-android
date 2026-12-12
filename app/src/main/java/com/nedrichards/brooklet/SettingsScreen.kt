@@ -277,7 +277,7 @@ fun SettingsScreen(
                             FilledTonalButton(onClick = {
                                 scope.launch {
                                     runCatching { application.wearProvisioning.provision(watch.nodeId) }
-                                        .onFailure { onMessage(it.message ?: "Watch setup failed") }
+                                        .onFailure { onMessage("Watch setup failed. Request setup again on your watch.") }
                                 }
                             }) { Text("Approve and replace watch setup") }
                         }

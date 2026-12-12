@@ -20,6 +20,24 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 class ApiException(val code: Int, message: String, val kind: FailureKind) : Exception(message)
+/** Exceptions from HTTP, JSON and crypto may contain request or response data. */
+fun serviceError(error: Throwable): String = when (error) {
+    is ApiException -> when {
+        error.kind == FailureKind.AUTHENTICATION -> "Access denied. Check your API credentials."
+        error.kind == FailureKind.UNSUPPORTED_SERVER -> "Miniflux 2.3.2 or later is required."
+        error.code in 300..399 -> "The service redirected the request. Check the HTTPS address."
+        else -> "The service returned HTTP ${error.code}."
+    }
+    is javax.net.ssl.SSLException -> "Could not verify the secure connection."
+    is java.net.SocketTimeoutException -> "The service took too long to respond."
+    is IOException -> "Could not reach the service. Check your connection."
+    is kotlinx.serialization.SerializationException, is java.time.format.DateTimeParseException ->
+        "The service returned an unexpected response."
+    is java.security.GeneralSecurityException -> "Could not access the saved credentials."
+    is IllegalArgumentException -> "Check the HTTPS address and API credentials."
+    else -> "Could not complete the request. Try again."
+}
+
 data class ServerIdentity(val user: UserDto, val version: VersionDto)
 
 class MinifluxClient(
@@ -31,11 +49,17 @@ class MinifluxClient(
 ) {
     private val base = if (allowInsecureForTests) serverUrl.trim().trimEnd('/').toHttpUrl() else requireHttps(serverUrl)
 
+    init {
+        require(allowInsecureForTests || base.query == null && base.fragment == null) {
+            "Miniflux URL must not include a query or fragment"
+        }
+    }
+
     suspend fun validate(): ServerIdentity {
         val user = get<UserDto>("v1/me")
         val version = version()
         if (semanticParts(version.version) < semanticParts("2.3.2")) {
-            throw ApiException(0, "Miniflux ${version.version} is unsupported; Brooklet requires 2.3.2 or newer", FailureKind.UNSUPPORTED_SERVER)
+            throw ApiException(0, "Brooklet requires Miniflux 2.3.2 or newer", FailureKind.UNSUPPORTED_SERVER)
         }
         return ServerIdentity(user, version)
     }
