@@ -20,4 +20,9 @@ class ShareSubscriptionTest {
     @Test fun `rejects URLs with embedded credentials`() {
         assertNull(sharedHttpUrl("android.intent.action.SEND", "text/plain", "https://name:secret@example.com/feed"))
     }
+
+    @Test fun rejectsAnInvalidPortAndNormalizesScheme() {
+        assertNull(sharedHttpUrl("android.intent.action.SEND", "text/plain", "https://example.com:70000/"))
+        assertEquals("https://example.com", sharedHttpUrl("android.intent.action.SEND", "text/plain", "HTTPS://example.com"))
+    }
 }

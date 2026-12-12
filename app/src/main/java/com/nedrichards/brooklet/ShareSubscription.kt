@@ -31,10 +31,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
-import java.net.URI
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
+import com.nedrichards.brooklet.model.webUrl
 import com.nedrichards.brooklet.designsystem.BrookletInlineError
 import com.nedrichards.brooklet.designsystem.BrookletSpacing
 import com.nedrichards.brooklet.designsystem.BrookletContextIcon
@@ -47,13 +49,7 @@ internal fun sharedHttpUrl(action: String?, mimeType: String?, text: CharSequenc
     val candidate = sharedUrlPattern.find(text?.toString().orEmpty())?.value
         ?.trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}')
         ?: return null
-    return candidate.takeIf {
-        runCatching {
-            val parsed = URI(it)
-            (parsed.scheme.equals("https", ignoreCase = true) || parsed.scheme.equals("http", ignoreCase = true)) &&
-                !parsed.host.isNullOrBlank() && parsed.userInfo == null
-        }.getOrDefault(false)
-    }
+    return webUrl(candidate)
 }
 
 @Composable
@@ -77,7 +73,8 @@ fun SubscribeScreen(application: BrookletApplication, accountId: Long, url: Stri
         Box(Modifier.fillMaxSize().padding(padding)) {
             Column(
                 Modifier.widthIn(max = BrookletWidths.form).fillMaxWidth().align(Alignment.Center)
-                    .padding(horizontal = BrookletSpacing.screenComfortable),
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = BrookletSpacing.screenComfortable, vertical = 24.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -94,19 +91,21 @@ fun SubscribeScreen(application: BrookletApplication, accountId: Long, url: Stri
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 12.dp),
                 )
-                Text(
-                    url,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 20.dp),
-                )
+                SelectionContainer {
+                    Text(
+                        url,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 20.dp),
+                    )
+                }
                 error?.let { BrookletInlineError(it, Modifier.padding(top = 16.dp)) }
                 Button(
                     enabled = !working,
                     onClick = {
+                        if (working) return@Button
+                        working = true
                         scope.launch {
-                            working = true
                             error = null
                             runCatching { application.repository.subscribe(accountId, url) }
                                 .onSuccess { onDismiss() }
