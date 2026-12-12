@@ -47,13 +47,15 @@ class EntryRepository(
         if (ArticleSearchText.normalize(query).isBlank()) {
             emit(ArticleSearchState())
         } else {
-            if (dao.entriesNeedingSearchText(accountId).isNotEmpty() || dao.feedsNeedingSearchText(accountId).isNotEmpty()) {
+            if (dao.needsSearchPreparation(accountId)) {
                 emit(ArticleSearchState(preparing = true))
                 prepareSearch(accountId)
             }
             emitAll(dao.observeSearchEntries(accountId, ArticleSearchText.pattern(query), scope, read, savedOnly, feedId)
+                .distinctUntilChanged()
                 .map { rows -> ArticleSearchState(
                     entries = rows.take(SEARCH_RESULT_LIMIT).map { map(it, includeBlocks = false) },
+                    hasMore = rows.size > SEARCH_RESULT_LIMIT,
                 ) })
         }
     }.catch { emit(ArticleSearchState(failed = true)) }.flowOn(Dispatchers.Default)
@@ -186,4 +188,5 @@ data class ArticleSearchState(
     val entries: List<Entry> = emptyList(),
     val preparing: Boolean = false,
     val failed: Boolean = false,
+    val hasMore: Boolean = false,
 )

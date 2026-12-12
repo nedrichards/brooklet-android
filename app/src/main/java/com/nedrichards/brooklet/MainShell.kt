@@ -250,10 +250,10 @@ private fun MainShellBody(
     val savedState = if (destination == Destination.SAVED) {
         savedFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     } else remember { mutableStateOf(emptyList()) }
-    val categoriesState = if (destination == Destination.LIBRARY) {
+    val categoriesState = if (destination == Destination.LIBRARY && searchDestination == null) {
         categoriesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     } else remember { mutableStateOf(emptyList()) }
-    val feedsState = if (destination == Destination.LIBRARY || searchDestination != null) {
+    val feedsState = if (destination == Destination.LIBRARY && searchDestination == null) {
         feedsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     } else remember { mutableStateOf(emptyList()) }
     val saved by savedState
