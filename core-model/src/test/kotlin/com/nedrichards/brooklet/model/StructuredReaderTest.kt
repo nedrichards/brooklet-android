@@ -57,4 +57,12 @@ class StructuredReaderTest {
         assertEquals(listOf("First", "Second"), blocks.filterIsInstance<DocumentBlock.Paragraph>().map { it.text })
         assertEquals(listOf("One", "Two"), blocks.filterIsInstance<DocumentBlock.ListItem>().map { it.text })
     }
+
+    @Test fun oversizedGridsKeepTextInSourceOrderWithoutExpandingSpans() {
+        val rows = (1..120).joinToString("") { "<tr><td rowspan='0' colspan='100'>Row $it</td></tr>" }
+        val blocks = HtmlDocumentParser.parse("<table>$rows</table>").filterIsInstance<DocumentBlock.Paragraph>()
+        assertEquals((1..120).map { "Row $it" }, blocks.map { it.text })
+        assertEquals(listOf(DocumentBlock.Paragraph("A | B")),
+            HtmlDocumentParser.parse("<table><tr><td colspan='9999'>A</td><td>B</td></tr></table>"))
+    }
 }

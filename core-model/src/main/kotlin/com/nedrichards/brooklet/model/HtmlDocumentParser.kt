@@ -8,9 +8,14 @@ import org.jsoup.nodes.TextNode
 /** Parses retained article HTML without fetching resources or executing source content. */
 object HtmlDocumentParser {
     private val ignored = setOf("script", "style", "noscript", "template")
+    private val tableTags = setOf("tbody", "thead", "tfoot", "tr", "td", "th")
+    private val mediaTags = setOf("iframe", "audio", "video")
+    private val heading = Regex("h[1-6]")
+    private val whitespace = Regex("[\\s\\u00a0]+")
     private val containers = setOf("div", "article", "section", "main", "body", "html", "figure", "header", "footer")
     private val richTags = setOf("a", "strong", "b", "em", "i", "code", "br", "sup", "sub", "s", "del")
 
+    private val richSelector = richTags.joinToString(",")
     private val inlineFormatting = org.jsoup.safety.Safelist.none()
         .addTags("strong", "b", "em", "i", "br", "sup", "sub", "strike", "tt", "a")
         .addAttributes("a", "href")
@@ -58,13 +63,13 @@ object HtmlDocumentParser {
                 tag == "table" -> {
                     flush()
                     if (node.select("table").any { it !== node }) walk(node.childNodes(), out, quote, depth)
-                    else { table(node)?.let(out::add); assets(node.childNodes(), out) }
+                    else { table(node, out); assets(node.childNodes(), out) }
                 }
-                tag in setOf("tbody", "thead", "tfoot", "tr", "td", "th") -> { flush(); walk(node.childNodes(), out, quote, depth) }
+                tag in tableTags -> { flush(); walk(node.childNodes(), out, quote, depth) }
                 tag == "img" -> { flush(); image(node)?.let(out::add) }
-                tag in setOf("iframe", "audio", "video") -> { flush(); media(node)?.let(out::add) }
+                tag in mediaTags -> { flush(); media(node)?.let(out::add) }
                 tag == "pre" -> { flush(); out += DocumentBlock.Code(node.wholeText()) }
-                tag.matches(Regex("h[1-6]")) -> {
+                heading.matches(tag) -> {
                     flush(); val text = text(node.childNodes())
                     if (text.isNotBlank()) out += DocumentBlock.Heading(tag.drop(1).toInt(), text, rich(node.childNodes()), links(node.childNodes()))
                     assets(node.childNodes(), out)
@@ -88,17 +93,29 @@ object HtmlDocumentParser {
         else DocumentBlock.Paragraph(text, rich(nodes), links(nodes))
     }
 
-    private fun text(nodes: List<Node>): String = nodes.joinToString("") { node ->
-        when (node) {
-            is TextNode -> node.wholeText
-            is Element -> if (node.normalName() in ignored || node.normalName() in setOf("img", "iframe", "audio", "video")) ""
-                else " " + text(node.childNodes()) + " "
-            else -> ""
-        }
-    }.replace(Regex("[\\s\\u00a0]+"), " ").trim()
+    private fun text(nodes: List<Node>): String = buildString {
+        appendText(nodes)
+    }.replace(whitespace, " ").trim()
 
-    private fun rich(nodes: List<Node>): String? = nodes.joinToString("") { it.outerHtml() }
-        .takeIf { nodes.any { node -> node is Element && (node.normalName() in richTags || node.select(richTags.joinToString(",")).isNotEmpty()) } }
+    private fun StringBuilder.appendText(nodes: List<Node>) {
+        for (node in nodes) {
+            when (node) {
+                is TextNode -> append(node.wholeText)
+                is Element -> {
+                    val tag = node.normalName()
+                    if (tag in ignored || tag == "img" || tag in mediaTags) continue
+                    append(' ')
+                    appendText(node.childNodes())
+                    append(' ')
+                }
+            }
+        }
+    }
+
+    private fun rich(nodes: List<Node>): String? {
+        if (nodes.none { it is Element && (it.normalName() in richTags || it.selectFirst(richSelector) != null) }) return null
+        return nodes.joinToString("") { it.outerHtml() }
+    }
 
     private fun links(nodes: List<Node>): List<DocumentLink> = nodes.flatMap { node ->
         if (node is Element) node.select("a[href]").map { DocumentLink(it.text(), it.attr("href")) } else emptyList()
@@ -150,28 +167,44 @@ object HtmlDocumentParser {
         }
     }
 
-    private fun table(element: Element): DocumentBlock.Table? {
-        val rows = element.select("tr").filter { it.closest("table") === element }
-        val occupied = mutableSetOf<Pair<Int, Int>>()
+    private fun table(element: Element, out: MutableList<DocumentBlock>) {
+        val rows = element.select("tr")
+        // The phone grid measures every cell at once. Keep oversized tables
+        // readable as lazy rows instead of allocating a grid for their spans.
+        fun plainRows() {
+            rows.forEach { row ->
+                val line = row.children().joinToString(" | ") { text(it.childNodes()) }
+                if (line.isNotBlank()) out += DocumentBlock.Paragraph(line)
+            }
+        }
+        if (rows.size > 100) return plainRows()
+        val occupiedUntil = IntArray(32)
         val cells = mutableListOf<TableCell>()
         val plain = mutableListOf<List<String>>()
+        var groupEnd = 0
         rows.forEachIndexed { rowIndex, row ->
+            if (rowIndex == groupEnd) {
+                do { groupEnd++ } while (groupEnd < rows.size && rows[groupEnd].parent() === row.parent())
+            }
             var column = 0
             val rowText = mutableListOf<String>()
-            row.children().filter { it.normalName() in setOf("td", "th") }.forEach { cell ->
+            for (cell in row.children()) {
+                if (cell.normalName() != "td" && cell.normalName() != "th") continue
                 val columnSpan = (cell.attr("colspan").toIntOrNull() ?: 1).coerceIn(1, 100)
-                while ((0 until columnSpan).any { rowIndex to (column + it) in occupied }) column++
-                val remainingGroupRows = rows.drop(rowIndex).takeWhile { it.parent() === row.parent() }.size
-                val requestedSpan = cell.attr("rowspan").toIntOrNull() ?: 1
-                val rowSpan = if (requestedSpan == 0) remainingGroupRows else requestedSpan.coerceIn(1, remainingGroupRows.coerceAtLeast(1))
+                while (column + columnSpan <= occupiedUntil.size &&
+                    (column until column + columnSpan).any { occupiedUntil[it] > rowIndex }) column++
+                if (column + columnSpan > occupiedUntil.size || cells.size >= 512) return plainRows()
+                val requested = cell.attr("rowspan").toIntOrNull() ?: 1
+                val remaining = groupEnd - rowIndex
+                val rowSpan = if (requested == 0) remaining else requested.coerceIn(1, remaining)
                 val text = text(cell.childNodes())
                 cells += TableCell(rowIndex, column, text, rich(cell.childNodes()), cell.normalName() == "th", rowSpan, columnSpan)
                 rowText += text
-                for (r in rowIndex until rowIndex + rowSpan) for (c in column until column + columnSpan) occupied += r to c
+                for (c in column until column + columnSpan) occupiedUntil[c] = rowIndex + rowSpan
                 column += columnSpan
             }
             plain += rowText
         }
-        return if (cells.isEmpty()) null else DocumentBlock.Table(plain, cells)
+        if (cells.isNotEmpty()) out += DocumentBlock.Table(plain, cells)
     }
 }
