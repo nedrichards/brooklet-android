@@ -70,9 +70,9 @@ fun SettingsScreen(
     application: BrookletApplication,
     accountId: Long,
     padding: PaddingValues,
+    dao: com.nedrichards.brooklet.database.BrookletDao,
     onMessage: (String) -> Unit,
 ) {
-    val dao = application.database.dao()
     val accountFlow = remember(dao) { dao.observeAccount() }
     val syncFlow = remember(accountId, dao) { dao.observeSyncState(accountId) }
     val cursorFlow = remember(accountId, dao) { dao.observeCursor(accountId) }

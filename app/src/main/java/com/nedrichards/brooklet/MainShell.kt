@@ -219,8 +219,9 @@ internal fun MainShellContent(
     scheduler: SyncScheduler,
     undoViewModel: InboxUndoViewModel,
     suppressNewEntryNotifications: Boolean = false,
+    settingsDao: com.nedrichards.brooklet.database.BrookletDao = application.database.dao(),
 ) = KeyboardWorkspaceHost {
-    MainShellBody(application, accountId, repository, scheduler, undoViewModel, suppressNewEntryNotifications)
+    MainShellBody(application, accountId, repository, scheduler, undoViewModel, suppressNewEntryNotifications, settingsDao)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -232,6 +233,7 @@ private fun MainShellBody(
     scheduler: SyncScheduler,
     undoViewModel: InboxUndoViewModel,
     suppressNewEntryNotifications: Boolean = false,
+    settingsDao: com.nedrichards.brooklet.database.BrookletDao = application.database.dao(),
 ) {
     val keyboard = LocalKeyboardWorkspace.current!!
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -644,7 +646,7 @@ private fun MainShellBody(
                     onOpen = open,
                 )
             } else if (settingsOpen) {
-                SettingsScreen(application, accountId, padding) { message ->
+                SettingsScreen(application, accountId, padding, settingsDao) { message ->
                     pendingSettingsMessage = message
                 }
             } else {

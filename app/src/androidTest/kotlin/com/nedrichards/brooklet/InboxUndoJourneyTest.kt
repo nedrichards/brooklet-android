@@ -180,7 +180,7 @@ class InboxUndoJourneyTest {
         compose.setContent {
             BrookletTheme(dynamicColor = false) {
                 if (hostVisible) {
-                    MainShellContent(application, ACCOUNT_ID, repository, scheduler, undoViewModel)
+                    MainShellContent(application, ACCOUNT_ID, repository, scheduler, undoViewModel, settingsDao = database.dao())
                 } else {
                     // Retain a root while deliberately removing the snackbar
                     // host, so the Compose test harness can drive recreation.
@@ -477,14 +477,25 @@ class InboxUndoJourneyTest {
     }
 
     @Test fun leavingSettingsRemovesSettingsFeedback() {
+        runBlocking {
+            database.dao().upsertAccount(com.nedrichards.brooklet.database.AccountEntity(
+                serverUrl = "https://example.com", username = "Reader", tokenCiphertext = byteArrayOf(),
+                tokenIv = byteArrayOf(), serverVersion = "2.3.2", createdAt = 1,
+            ))
+        }
         showInbox()
         compose.onNodeWithContentDescription("More actions").performClick()
         compose.onNodeWithText("Settings").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Save Karakeep and storage settings").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Keep read articles for 7 days").performScrollTo().performClick()
         compose.onNodeWithText("Save Karakeep and storage settings").performScrollTo().performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText("Karakeep and storage settings saved").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("Karakeep and storage settings saved").assertIsDisplayed()
+        assertEquals(7, runBlocking { database.dao().storagePolicy(ACCOUNT_ID)?.retainReadDays })
 
         compose.onNodeWithContentDescription("Back").performClick()
 
@@ -551,7 +562,7 @@ class InboxUndoJourneyTest {
     private fun showInbox() {
         compose.setContent {
             BrookletTheme(dynamicColor = false) {
-                MainShellContent(application, ACCOUNT_ID, repository, scheduler, undoViewModel)
+                MainShellContent(application, ACCOUNT_ID, repository, scheduler, undoViewModel, settingsDao = database.dao())
             }
         }
         compose.waitForIdle()
