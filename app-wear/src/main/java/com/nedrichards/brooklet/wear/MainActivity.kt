@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
@@ -81,7 +82,6 @@ import com.nedrichards.brooklet.model.DocumentBlock
 import com.nedrichards.brooklet.wear.data.WearEntrySummary
 import com.nedrichards.brooklet.model.webUrl
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flowOf
@@ -128,17 +128,22 @@ open class MainActivity : ComponentActivity() {
 @Composable
 private fun BrookletWearApp(deepLinkEntryId: Long?, consumeDeepLink: () -> Unit) {
     val application = LocalContext.current.applicationContext as BrookletWearApplication
-    val account by application.repository.account.collectAsStateWithLifecycle(initialValue = null)
+    val hasAccount by application.repository.hasAccount.collectAsStateWithLifecycle(initialValue = null)
     MaterialTheme {
         AppScaffold {
-            if (account == null) {
+            // Wait for Room before deciding whether to request credentials.
+            if (hasAccount == null) return@AppScaffold
+            if (hasAccount == false) {
                 SetupScreen(application.provisioning)
             } else {
                 val backStack = rememberNavBackStack(InboxDestination)
-                val sync by application.repository.syncState.collectAsStateWithLifecycle(initialValue = null)
-                LaunchedEffect(account, sync?.lastSuccessfulSyncAt) {
-                    val age = System.currentTimeMillis() - (sync?.lastSuccessfulSyncAt ?: 0L)
-                    if (age > TimeUnit.MINUTES.toMillis(30)) application.scheduler.enqueueForeground()
+                val scope = rememberCoroutineScope()
+                LifecycleStartEffect(application) {
+                    val check = scope.launch {
+                        val sync = application.database.dao().syncState()
+                        if (needsForegroundPull(sync, System.currentTimeMillis())) application.scheduler.enqueueForeground()
+                    }
+                    onStopOrDispose { check.cancel() }
                 }
                 LaunchedEffect(deepLinkEntryId) {
                     deepLinkEntryId?.let { id ->

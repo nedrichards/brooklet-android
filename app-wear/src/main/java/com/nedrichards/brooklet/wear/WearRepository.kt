@@ -3,6 +3,8 @@ package com.nedrichards.brooklet.wear
 import com.nedrichards.brooklet.model.DocumentBlock
 import com.nedrichards.brooklet.wear.data.WearDao
 import com.nedrichards.brooklet.wear.data.WearReaderPositionEntity
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 
 class WearRepository(
@@ -11,7 +13,7 @@ class WearRepository(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
-    val account = dao.observeAccount()
+    val hasAccount = dao.observeAccount().map { it != null }.distinctUntilChanged()
     val inbox = dao.observeInbox()
     val unreadCount = dao.observeUnreadCount()
     val syncState = dao.observeSyncState()

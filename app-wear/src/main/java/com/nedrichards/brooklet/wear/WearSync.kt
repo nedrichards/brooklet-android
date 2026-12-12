@@ -57,6 +57,12 @@ internal fun existingWorkPolicy(intent: WatchWorkIntent): ExistingWorkPolicy = w
     WatchWorkIntent.PERIODIC -> error("Periodic work uses ExistingPeriodicWorkPolicy")
 }
 
+internal fun needsForegroundPull(sync: WearSyncStateEntity?, now: Long): Boolean {
+    if (sync?.phase == "RECONNECT_REQUIRED") return false
+    val lastSuccess = sync?.lastSuccessfulSyncAt ?: return true
+    return now - lastSuccess !in 0..TimeUnit.MINUTES.toMillis(30)
+}
+
 class WearSyncEngine(
     private val dao: WearDao,
     private val cipher: WearTokenCipher,
@@ -300,9 +306,14 @@ class WearSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result = WearSyncCoordinator.exclusive {
         val intent = inputData.getString("intent")?.let { runCatching { WatchWorkIntent.valueOf(it) }.getOrNull() }
             ?: WatchWorkIntent.FOREGROUND
+        val dao = WearDatabase.getInstance(applicationContext).dao()
+        // Bootstrap or another pull may have finished while this request was queued.
+        if (intent == WatchWorkIntent.FOREGROUND && !needsForegroundPull(dao.syncState(), System.currentTimeMillis())) {
+            return@exclusive Result.success()
+        }
         try {
             try {
-                WearSyncEngine(WearDatabase.getInstance(applicationContext).dao(), WearTokenCipher()).run(
+                WearSyncEngine(dao, WearTokenCipher()).run(
                     pull = intent.pulls,
                     activeEntryId = { WearSyncCoordinator.activeReaderEntryId },
                 )
