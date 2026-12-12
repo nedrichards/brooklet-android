@@ -38,6 +38,10 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import androidx.compose.material.icons.rounded.MarkEmailUnread
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Share
@@ -107,6 +111,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.snapshotFlow
 
+// Bound encoded buffers and decoded bitmaps together, even across different image hosts.
+private val imageLoads = Semaphore(2)
 private val articleImages by lazy { ArticleImageClient() }
 private val articleImageCache by lazy {
     val maxMemoryKiB = (Runtime.getRuntime().maxMemory() / 1024).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
@@ -521,60 +527,74 @@ private fun OnlineArticleImage(block: DocumentBlock.Image, articleUrl: String, o
     var bitmap by remember(resolvedUrl) { mutableStateOf(resolvedUrl?.let(articleImageCache::get)) }
     var loading by remember(resolvedUrl) { mutableStateOf(false) }
     var failed by remember(resolvedUrl) { mutableStateOf(false) }
+    var retry by remember(resolvedUrl) { mutableIntStateOf(0) }
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("article-image")) {
-    val density = LocalDensity.current
-    val targetSizePx = remember(maxWidth, density) {
-        with(density) { maxWidth.roundToPx() }.coerceIn(720, 1600)
-    }
-
-    LaunchedEffect(resolvedUrl, online, targetSizePx) {
-        if (resolvedUrl == null || !online || bitmap != null) return@LaunchedEffect
-        loading = true
-        failed = false
-        bitmap = try {
-            val bytes = articleImages.load(resolvedUrl)
-            withContext(Dispatchers.Default) { decodeSampledImage(bytes, targetSizePx) }
-                ?.also { articleImageCache.put(resolvedUrl, it) }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
+        val density = LocalDensity.current
+        val targetSizePx = remember(maxWidth, density) {
+            with(density) { maxWidth.roundToPx() }.coerceIn(720, 1600)
         }
-        failed = bitmap == null
-        loading = false
-    }
 
-    val loaded = bitmap
-    if (loaded != null) {
-        Image(
-            bitmap = loaded,
-            contentDescription = block.description,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)
-                .aspectRatio((loaded.width.toFloat() / loaded.height.coerceAtLeast(1)).coerceAtLeast(0.7f))
-                .clip(RoundedCornerShape(14.dp)),
-            contentScale = ContentScale.Fit,
-        )
-    } else {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)
-                .clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            else Icon(Icons.Rounded.Image, null, Modifier.size(20.dp))
-            Spacer(Modifier.width(10.dp))
-            Text(
-                when {
-                    !online -> block.description ?: "Image available online"
-                    failed -> block.description ?: "Image unavailable"
-                    else -> block.description ?: "Loading image…"
-                },
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
+        LaunchedEffect(resolvedUrl, online, targetSizePx, retry) {
+            loading = false
+            if (resolvedUrl == null || !online || bitmap != null) return@LaunchedEffect
+            loading = true
+            failed = false
+            bitmap = try {
+                imageLoads.withPermit {
+                    articleImageCache.get(resolvedUrl) ?: run {
+                        val bytes = articleImages.load(resolvedUrl)
+                        withContext(Dispatchers.Default) { decodeSampledImage(bytes, targetSizePx) }
+                            ?.also { articleImageCache.put(resolvedUrl, it) }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            failed = bitmap == null
+            loading = false
+        }
+
+        val loaded = bitmap
+        if (loaded != null) {
+            Image(
+                bitmap = loaded,
+                contentDescription = block.description,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)
+                    .aspectRatio((loaded.width.toFloat() / loaded.height.coerceAtLeast(1)).coerceAtLeast(0.7f))
+                    .clip(RoundedCornerShape(14.dp)),
+                contentScale = ContentScale.Fit,
             )
+        } else {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)
+                    .clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Rounded.Image, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                val status = when {
+                    resolvedUrl == null -> "Image unavailable"
+                    !online -> "Image available online"
+                    failed -> "Image unavailable"
+                    else -> "Loading image…"
+                }
+                Text(
+                    block.description?.takeIf(String::isNotBlank) ?: status,
+                    modifier = Modifier.weight(1f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (failed && online && resolvedUrl != null) {
+                    IconButton(onClick = { retry++ }) {
+                        Icon(Icons.Rounded.Refresh, "Retry image")
+                    }
+                }
+            }
         }
-    }
     }
 }
 
