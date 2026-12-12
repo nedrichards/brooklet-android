@@ -285,10 +285,10 @@ fun SettingsScreen(
                     pendingWear.forEach { watch ->
                         Text(watch.displayName, style = MaterialTheme.typography.titleSmall)
                         Text(watch.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (watch.status == "Waiting for confirmation") {
+                        if (watch.sentGeneration == null) {
                             FilledTonalButton(onClick = {
                                 scope.launch {
-                                    runCatching { application.wearProvisioning.provision(watch.nodeId) }
+                                    runCatching { application.wearProvisioning.provision(watch) }
                                         .onFailure { onMessage("Watch setup failed. Request setup again on your watch.") }
                                 }
                             }) { Text("Approve and replace watch setup") }
