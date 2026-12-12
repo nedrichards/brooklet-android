@@ -229,8 +229,8 @@ private fun EntryResults(entries: List<Entry>, emptyText: String, listState: Laz
     if (entries.isEmpty()) {
         Text(emptyText, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp))
     } else {
-        KeyboardArticleList(entries, onOpen, Modifier.fillMaxSize().testTag("entry-list"), state = listState) {
-            articleItems(entries) { entry ->
+        KeyboardArticleList(entries, onOpen, Modifier.fillMaxSize().testTag("entry-list"), state = listState) { sections ->
+            articleItems(sections) { entry ->
                 Column(Modifier.animateItem()) {
                     InputHeadlineRow(
                         entry = entry,

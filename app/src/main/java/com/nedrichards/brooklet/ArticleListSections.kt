@@ -67,12 +67,12 @@ internal fun articleLazyListIndex(
 
 @OptIn(ExperimentalFoundationApi::class)
 internal fun LazyListScope.articleItems(
-    entries: List<Entry>,
+    sections: List<ArticleDateSection>,
     showLeadingHeader: Boolean = true,
     itemContent: @Composable LazyItemScope.(Entry) -> Unit,
 ) {
-    articleDateSections(entries).forEachIndexed { index, section ->
-        stickyHeader(key = "date-${section.date}") {
+    sections.forEachIndexed { index, section ->
+        stickyHeader(key = "date-${section.date}", contentType = "date") {
             if (index > 0 || showLeadingHeader) {
                 Surface(
                     modifier = Modifier.animateItem().fillMaxWidth().semantics { heading() },
@@ -88,6 +88,6 @@ internal fun LazyListScope.articleItems(
                 }
             }
         }
-        items(section.entries, key = { it.id }, itemContent = itemContent)
+        items(section.entries, key = { it.id }, contentType = { "headline" }, itemContent = itemContent)
     }
 }

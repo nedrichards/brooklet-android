@@ -41,14 +41,18 @@ internal fun KeyboardArticleList(
     modifier: Modifier = Modifier,
     state: LazyListState = rememberLazyListState(),
     contentPadding: PaddingValues = PaddingValues(),
-    content: LazyListScope.() -> Unit,
+    content: LazyListScope.(List<ArticleDateSection>) -> Unit,
 ) {
     val workspace = LocalKeyboardWorkspace.current
+    val zone = java.time.ZoneId.systemDefault()
+    val today = java.time.LocalDate.now(zone)
+    val locale = java.util.Locale.getDefault()
+    val sections = remember(entries, zone, today, locale) { articleDateSections(entries, today, zone, locale) }
     val ids = remember(entries) { entries.map { it.id } }
-    val positions = remember(entries) {
+    val positions = remember(sections) {
         buildMap {
             var index = 0
-            articleDateSections(entries).forEach { section ->
+            sections.forEach { section ->
                 index++ // Date heading, including the hidden leading Inbox heading.
                 section.entries.forEach { entry -> put(entry.id, index++) }
             }
@@ -59,7 +63,7 @@ internal fun KeyboardArticleList(
         onOpen = { id -> entries.firstOrNull { it.id == id }?.let(onOpen) },
         indexOf = { id -> positions[id] ?: 0 },
         onCommand = { command, id -> entries.firstOrNull { it.id == id }?.let { workspace?.article?.invoke(command, it) } == true },
-        modifier = modifier, state = state, contentPadding = contentPadding, content = content,
+        modifier = modifier, state = state, contentPadding = contentPadding, content = { content(sections) },
     )
 }
 
@@ -82,6 +86,8 @@ internal fun KeyboardList(
     val scope = rememberCoroutineScope()
     val workspace = LocalKeyboardWorkspace.current
     val currentIds by rememberUpdatedState(ids)
+    val indices = remember(ids) { ids.withIndex().associate { it.value to it.index } }
+    val currentIndices by rememberUpdatedState(indices)
     val focusManager = LocalFocusManager.current
     val open by rememberUpdatedState(onOpen)
     val lazyIndex by rememberUpdatedState(indexOf)
@@ -93,7 +99,7 @@ internal fun KeyboardList(
         // back after the user has deliberately moved somewhere else.
         if (id != selectedId) removedId = null
         selectedId = id
-        selectedIndex = currentIds.indexOf(id).coerceAtLeast(0)
+        selectedIndex = currentIndices[id] ?: 0
         focus.requestFocus()
         if (reveal) scope.launch {
             val index = lazyIndex(id)
@@ -105,17 +111,20 @@ internal fun KeyboardList(
     val handle: (InputCommand) -> Boolean = { command ->
         val values = currentIds
         if (values.isEmpty()) false else {
-            val current = values.indexOf(selectedId)
-            val firstVisible = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key in values }?.key as? Long
-            val start = values.indexOf(firstVisible).coerceAtLeast(0)
-            val page = state.layoutInfo.visibleItemsInfo.count { it.key in values }.coerceAtLeast(1)
+            val byId = currentIndices
+            val current = byId[selectedId] ?: -1
+            val visible = state.layoutInfo.visibleItemsInfo
+            val start = if (current >= 0) current else visible.firstNotNullOfOrNull { byId[it.key as? Long] } ?: 0
+            val page = if (command == InputCommand.PAGE_DOWN || command == InputCommand.PAGE_UP) {
+                visible.count { (it.key as? Long) in byId }.coerceAtLeast(1)
+            } else 0
             val target = when (command) {
                 InputCommand.DOWN -> if (current < 0) start else (current + 1).coerceAtMost(values.lastIndex)
                 InputCommand.UP -> if (current < 0) start else (current - 1).coerceAtLeast(0)
                 InputCommand.FIRST -> 0
                 InputCommand.LAST -> values.lastIndex
-                InputCommand.PAGE_DOWN -> ((if (current < 0) start else current) + page).coerceAtMost(values.lastIndex)
-                InputCommand.PAGE_UP -> ((if (current < 0) start else current) - page).coerceAtLeast(0)
+                InputCommand.PAGE_DOWN -> (start + page).coerceAtMost(values.lastIndex)
+                InputCommand.PAGE_UP -> (start - page).coerceAtLeast(0)
                 else -> null
             }
             when {
@@ -134,13 +143,13 @@ internal fun KeyboardList(
     }
     LaunchedEffect(ids, workspace?.restoredIds) {
         val previousSelection = selectedId
-        val restore = removedId?.takeIf { it in (workspace?.restoredIds ?: emptySet()) && it in ids }
+        val restore = removedId?.takeIf { it in (workspace?.restoredIds ?: emptySet()) && it in indices }
         if (restore != null) { selectedId = restore; removedId = null }
-        if (selectedId != null && selectedId !in ids) {
+        if (selectedId != null && selectedId !in indices) {
             removedId = selectedId
             selectedId = ids.getOrNull(selectedIndex.coerceAtMost(ids.lastIndex))
         }
-        selectedId?.let { selectedIndex = ids.indexOf(it).coerceAtLeast(0) }
+        selectedId?.let { selectedIndex = indices[it] ?: 0 }
         if (focused && selectedId != null && previousSelection != selectedId) select(selectedId!!)
     }
     LaunchedEffect(Unit) { if (workspace?.editing != true) focus.requestFocus() }
@@ -149,7 +158,7 @@ internal fun KeyboardList(
     selection.record = { id ->
         if (id != selectedId) removedId = null
         selectedId = id
-        selectedIndex = currentIds.indexOf(id).coerceAtLeast(0)
+        selectedIndex = currentIndices[id] ?: 0
     }
     selection.clearForTouch = {
         // Touch changes the input mode, including when a keyboard is attached.

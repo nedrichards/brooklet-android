@@ -229,8 +229,8 @@ private fun SearchEntryResults(
         KeyboardArticleList(
             entries, onOpen, Modifier.fillMaxSize().testTag("entry-list"),
             state = listState,
-        ) {
-            articleItems(entries) { entry ->
+        ) { sections ->
+            articleItems(sections) { entry ->
                 Column(Modifier.animateItem()) {
                     InputHeadlineRow(
                         entry = entry,

@@ -379,7 +379,7 @@ private fun MainShellBody(
     }
     LaunchedEffect(pendingUndoViewportAnchor, inbox, destination) {
         val anchor = pendingUndoViewportAnchor ?: return@LaunchedEffect
-        if (destination != Destination.INBOX || !inbox.map { it.id }.containsAll(anchor.restoredIds)) {
+        if (destination != Destination.INBOX || !inbox.mapTo(HashSet()) { it.id }.containsAll(anchor.restoredIds)) {
             return@LaunchedEffect
         }
         val anchorIndex = inbox.indexOfFirst { it.id == anchor.entryId }
@@ -783,7 +783,7 @@ internal fun EntryList(
     var inboxLeadingHeaderVisible by remember(listState) {
         mutableStateOf(listState.firstVisibleItemIndex > 1 || listState.firstVisibleItemScrollOffset > 0)
     }
-    val atTop by remember {
+    val atTop by remember(listState) {
         derivedStateOf {
             !listState.canScrollBackward ||
                 (!inboxLeadingHeaderVisible && listState.firstVisibleItemIndex <= 1 && listState.firstVisibleItemScrollOffset == 0)
@@ -797,17 +797,13 @@ internal fun EntryList(
     androidx.compose.runtime.LaunchedEffect(listState, triage) {
         if (!triage) return@LaunchedEffect
         snapshotFlow {
-            Triple(
-                listState.isScrollInProgress,
-                listState.firstVisibleItemIndex,
-                listState.firstVisibleItemScrollOffset,
-            )
-        }.collect { (isScrolling, index, offset) ->
             when {
-                isScrolling || index > 1 || offset > 0 -> inboxLeadingHeaderVisible = true
-                !listState.canScrollBackward -> inboxLeadingHeaderVisible = false
+                listState.isScrollInProgress || listState.firstVisibleItemIndex > 1 ||
+                    listState.firstVisibleItemScrollOffset > 0 -> true
+                !listState.canScrollBackward -> false
+                else -> null
             }
-        }
+        }.collect { visible -> if (visible != null) inboxLeadingHeaderVisible = visible }
     }
 
     // WorkManager reports the newly enqueued request asynchronously. Keep the
@@ -875,8 +871,8 @@ internal fun EntryList(
                     },
                     state = listState,
                     contentPadding = PaddingValues(bottom = 88.dp),
-                ) {
-                    articleItems(entries, showLeadingHeader = !triage || inboxLeadingHeaderVisible) { entry ->
+                ) { sections ->
+                    articleItems(sections, showLeadingHeader = !triage || inboxLeadingHeaderVisible) { entry ->
                         Column(Modifier.animateItem()) {
                             if (triage) {
                                 // Treat a completed swipe as a command, not as
@@ -1004,8 +1000,8 @@ private fun SavedList(
                 modifier = Modifier.fillMaxSize(),
                 state = listState,
                 contentPadding = PaddingValues(bottom = 88.dp),
-            ) {
-                articleItems(entries) { entry ->
+            ) { sections ->
+                articleItems(sections) { entry ->
                     Column(Modifier.animateItem()) {
                         InputHeadlineRow(entry, entry.title, entryMetadata(entry), { onOpen(entry) }, isUnread = !entry.read) {
                             SavedStatus(entry.deliveryState)
