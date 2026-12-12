@@ -7,6 +7,8 @@ import androidx.room.Upsert
 import com.nedrichards.brooklet.model.WatchCachePolicy
 import kotlinx.coroutines.flow.Flow
 
+data class WearBodySize(val id: Long, val bodyBytes: Int)
+
 @Dao
 abstract class WearDao {
     @Query("SELECT * FROM wear_account WHERE id = 1") abstract fun observeAccount(): Flow<WearAccountEntity?>
@@ -70,7 +72,7 @@ abstract class WearDao {
         if (remote.isEmpty()) return
         val local = entriesById(remote.map { it.id }).associateBy { it.id }
         val pending = pendingMutations().groupBy { it.entryId }
-        upsertEntries(remote.map { incoming ->
+        val changes = remote.mapNotNull { incoming ->
             val existing = local[incoming.id]
             val fields = pending[incoming.id].orEmpty().map { it.field }.toSet()
             incoming.copy(
@@ -81,8 +83,9 @@ abstract class WearDao {
                 bodyTruncated = if (incoming.blocksJson.isEmpty()) existing?.bodyTruncated ?: false else incoming.bodyTruncated,
                 bodyLastAccessedAt = existing?.bodyLastAccessedAt ?: incoming.bodyLastAccessedAt,
                 lastOpenedAt = existing?.lastOpenedAt,
-            )
-        })
+            ).takeUnless { it == existing }
+        }
+        if (changes.isNotEmpty()) upsertEntries(changes)
     }
 
     @Query("""
@@ -110,8 +113,8 @@ abstract class WearDao {
     @Query("UPDATE wear_karakeep SET attemptCount = attemptCount + 1, state = 'NEEDS_ATTENTION', lastError = :message WHERE entryId = :entryId")
     abstract suspend fun recordKarakeepFailure(entryId: Long, message: String)
 
-    @Query("SELECT id FROM wear_entries WHERE bodyBytes > 0 AND id != :activeEntryId AND NOT EXISTS (SELECT 1 FROM wear_mutations m WHERE m.entryId = wear_entries.id) AND NOT EXISTS (SELECT 1 FROM wear_karakeep k WHERE k.entryId = wear_entries.id AND k.state != 'SAVED') ORDER BY COALESCE(bodyLastAccessedAt, 0), publishedAt")
-    protected abstract suspend fun evictableBodyIds(activeEntryId: Long): List<Long>
+    @Query("SELECT id, bodyBytes FROM wear_entries WHERE bodyBytes > 0 AND id != :activeEntryId AND NOT EXISTS (SELECT 1 FROM wear_mutations m WHERE m.entryId = wear_entries.id) AND NOT EXISTS (SELECT 1 FROM wear_karakeep k WHERE k.entryId = wear_entries.id AND k.state != 'SAVED') ORDER BY COALESCE(bodyLastAccessedAt, 0), publishedAt")
+    protected abstract suspend fun evictableBodies(activeEntryId: Long): List<WearBodySize>
     @Query("UPDATE wear_entries SET blocksJson = '', bodyBytes = 0, bodyTruncated = 0, bodyLastAccessedAt = NULL WHERE id = :entryId")
     protected abstract suspend fun evictBody(entryId: Long)
     @Query("DELETE FROM wear_entries WHERE read = 0 AND id NOT IN (SELECT id FROM wear_entries WHERE read = 0 ORDER BY publishedAt DESC LIMIT :keep) AND id != :activeEntryId AND NOT EXISTS (SELECT 1 FROM wear_mutations m WHERE m.entryId = wear_entries.id) AND NOT EXISTS (SELECT 1 FROM wear_karakeep k WHERE k.entryId = wear_entries.id AND k.state != 'SAVED')")
@@ -124,10 +127,9 @@ abstract class WearDao {
         var bytes = bodyBytes()
         var bodies = 0
         if (bytes > policy.maxBodyBytes) {
-            for (id in evictableBodyIds(activeEntryId)) {
-                val before = entry(id)?.bodyBytes ?: 0
-                evictBody(id)
-                bytes -= before
+            for (body in evictableBodies(activeEntryId)) {
+                evictBody(body.id)
+                bytes -= body.bodyBytes
                 bodies++
                 if (bytes <= policy.maxBodyBytes) break
             }
