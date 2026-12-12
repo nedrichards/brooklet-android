@@ -127,7 +127,17 @@ abstract class BrookletDao {
         ORDER BY f.title COLLATE NOCASE
     """)
     abstract fun observeSearchFeeds(accountId: Long, scope: String): Flow<List<FeedEntity>>
-    @Upsert abstract suspend fun upsertPosition(value: ReaderPositionEntity)
+    // A final asynchronous checkpoint can arrive after deletion or pruning.
+    @Query("""
+        INSERT OR REPLACE INTO reader_positions (accountId, entryId, firstVisibleBlock, offsetPx, updatedAt)
+        SELECT :accountId, :entryId, :block, :offset, :now
+        WHERE EXISTS (SELECT 1 FROM entries WHERE accountId = :accountId AND id = :entryId)
+    """)
+    protected abstract suspend fun savePositionIfPresent(accountId: Long, entryId: Long, block: Int, offset: Int, now: Long)
+
+    open suspend fun upsertPosition(value: ReaderPositionEntity) =
+        savePositionIfPresent(value.accountId, value.entryId, value.firstVisibleBlock, value.offsetPx, value.updatedAt)
+
     @Upsert abstract suspend fun upsertCursor(value: SyncCursorEntity)
     @Upsert abstract suspend fun upsertSyncState(value: SyncStateEntity)
     @Upsert abstract suspend fun upsertMutation(value: PendingMutationEntity)
@@ -151,6 +161,7 @@ abstract class BrookletDao {
         deletePendingMutations(accountId)
         deletePendingKarakeep(accountId)
         deletePositions(accountId)
+        deleteEnclosures(accountId)
         deleteEntries(accountId)
         deleteFeeds(accountId)
         deleteCategories(accountId)
@@ -165,6 +176,8 @@ abstract class BrookletDao {
     protected abstract suspend fun deletePendingMutations(accountId: Long)
     @Query("DELETE FROM pending_karakeep WHERE accountId = :accountId")
     protected abstract suspend fun deletePendingKarakeep(accountId: Long)
+    @Query("DELETE FROM enclosures WHERE accountId = :accountId")
+    protected abstract suspend fun deleteEnclosures(accountId: Long)
     @Query("DELETE FROM reader_positions WHERE accountId = :accountId")
     protected abstract suspend fun deletePositions(accountId: Long)
     @Query("DELETE FROM entries WHERE accountId = :accountId")
@@ -360,7 +373,9 @@ abstract class BrookletDao {
 
     @Transaction
     open suspend fun mergeRemotePage(accountId: Long, remote: List<EntryEntity>, removedEntryIds: List<Long>) {
-        if (removedEntryIds.isNotEmpty()) deleteUnprotectedRemovedEntries(accountId, removedEntryIds)
+        if (removedEntryIds.isNotEmpty() && deleteUnprotectedRemovedEntries(accountId, removedEntryIds) > 0) {
+            deleteOrphanPositions(accountId)
+        }
         mergeRemoteEntries(accountId, remote)
     }
 
@@ -385,7 +400,20 @@ abstract class BrookletDao {
             ORDER BY e.publishedAt DESC LIMIT -1 OFFSET :keepAtMost
         )
     """)
-    abstract suspend fun pruneReadEntries(accountId: Long, cutoff: Long, keepAtMost: Int = 5000): Int
+    protected abstract suspend fun deleteOldReadEntries(accountId: Long, cutoff: Long, keepAtMost: Int): Int
+
+    @Query("""
+        DELETE FROM reader_positions WHERE accountId = :accountId
+        AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.accountId = :accountId AND e.id = reader_positions.entryId)
+    """)
+    protected abstract suspend fun deleteOrphanPositions(accountId: Long)
+
+    @Transaction
+    open suspend fun pruneReadEntries(accountId: Long, cutoff: Long, keepAtMost: Int = 5000): Int {
+        val deleted = deleteOldReadEntries(accountId, cutoff, keepAtMost)
+        if (deleted > 0) deleteOrphanPositions(accountId)
+        return deleted
+    }
 
     private companion object {
         /** Safely below the legacy SQLite 999-variable limit used by minSdk devices. */

@@ -16,7 +16,15 @@ abstract class WearDao {
     @Upsert abstract suspend fun upsertSyncState(value: WearSyncStateEntity)
     @Upsert abstract suspend fun upsertMutation(value: WearMutationEntity)
     @Upsert abstract suspend fun upsertKarakeep(value: WearKarakeepEntity)
-    @Upsert abstract suspend fun upsertReaderPosition(value: WearReaderPositionEntity)
+    @Query("""
+        INSERT OR REPLACE INTO wear_reader_positions (entryId, anchorItemIndex, anchorItemScrollOffset, updatedAt)
+        SELECT :entryId, :item, :offset, :now WHERE EXISTS (SELECT 1 FROM wear_entries WHERE id = :entryId)
+        AND NOT EXISTS (SELECT 1 FROM wear_reader_positions WHERE entryId = :entryId AND updatedAt > :now)
+    """)
+    protected abstract suspend fun savePositionIfPresent(entryId: Long, item: Int, offset: Int, now: Long)
+
+    open suspend fun upsertReaderPosition(value: WearReaderPositionEntity) =
+        savePositionIfPresent(value.entryId, value.anchorItemIndex, value.anchorItemScrollOffset, value.updatedAt)
 
     @Query("SELECT * FROM wear_sync_state WHERE id = 1") abstract fun observeSyncState(): Flow<WearSyncStateEntity?>
     @Query("SELECT * FROM wear_sync_state WHERE id = 1") abstract suspend fun syncState(): WearSyncStateEntity?

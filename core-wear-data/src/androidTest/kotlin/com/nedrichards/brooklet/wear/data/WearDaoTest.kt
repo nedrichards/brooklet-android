@@ -105,12 +105,15 @@ class WearDaoTest {
     }
 
     @Test fun readerPositionPersistsAndIsDeletedWithWatchData() = runBlocking {
+        dao.upsertEntries(listOf(entry(7)))
         dao.upsertReaderPosition(WearReaderPositionEntity(7, 12, 34, 100))
+        dao.upsertReaderPosition(WearReaderPositionEntity(7, 3, 4, 50))
         assertEquals(12, dao.readerPosition(7)?.anchorItemIndex)
         assertEquals(34, dao.readerPosition(7)?.anchorItemScrollOffset)
 
         dao.disconnectAndDeleteAll()
 
+        dao.upsertReaderPosition(WearReaderPositionEntity(7, 1, 2, 150))
         assertNull(dao.readerPosition(7))
     }
 

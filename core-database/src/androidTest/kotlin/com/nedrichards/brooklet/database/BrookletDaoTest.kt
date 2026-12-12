@@ -393,4 +393,19 @@ class BrookletDaoTest {
         assertTrue("Expected $index in $plan", plan.any { index in it })
         assertFalse("Unexpected temporary sort in $plan", plan.any { "USE TEMP B-TREE FOR ORDER BY" in it })
     }
+
+    @Test fun deletedArticlesDoNotLeaveOrRecreateReaderPositions() = runBlocking {
+        val position = ReaderPositionEntity(1, 11, 10, 42, 100)
+        dao.upsertEntries(listOf(entry(accountId = 1, id = 11, read = true)))
+        dao.upsertPosition(position)
+        assertEquals(position, dao.observePosition(1, 11).first())
+        dao.pruneReadEntries(1, Long.MAX_VALUE, 0)
+        assertNull(dao.observePosition(1, 11).first())
+        dao.upsertEntries(listOf(entry(accountId = 1, id = 11, read = false)))
+        dao.upsertPosition(position)
+        dao.mergeRemotePage(1, emptyList(), listOf(11))
+        assertNull(dao.observePosition(1, 11).first())
+        dao.upsertPosition(position)
+        assertNull(dao.observePosition(1, 11).first())
+    }
 }
