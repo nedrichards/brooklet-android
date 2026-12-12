@@ -79,7 +79,7 @@ import androidx.wear.compose.material3.rememberRevealState
 import androidx.wear.remote.interactions.RemoteActivityHelper
 import com.nedrichards.brooklet.model.DocumentBlock
 import com.nedrichards.brooklet.wear.data.WearEntrySummary
-import java.net.URI
+import com.nedrichards.brooklet.model.webUrl
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.delay
@@ -743,12 +743,12 @@ private fun DocumentBlock.links() = when (this) {
 private fun rememberOpenOnPhone(onMessage: (String) -> Unit): (String) -> Unit {
     val context = LocalContext.current
     return remember(context, onMessage) {{ url: String ->
-        val resolved = runCatching { URI(url).takeIf { it.scheme == "https" || it.scheme == "http" } }.getOrNull()
+        val resolved = webUrl(url)
         if (resolved == null) {
             onMessage("This link cannot be opened")
         } else {
             runCatching {
-                val future = RemoteActivityHelper(context).startRemoteActivity(Intent(Intent.ACTION_VIEW, resolved.toString().toUri()))
+                val future = RemoteActivityHelper(context).startRemoteActivity(Intent(Intent.ACTION_VIEW, resolved.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
                 future.addListener({
                     runCatching { future.get() }.onFailure { onMessage("Phone unavailable. Try again when it is connected.") }
                 }, context.mainExecutor)
@@ -757,9 +757,7 @@ private fun rememberOpenOnPhone(onMessage: (String) -> Unit): (String) -> Unit {
     }}
 }
 
-private fun resolveLink(articleUrl: String, link: String): String = runCatching {
-    URI(articleUrl).resolve(link).toString()
-}.getOrDefault(link)
+private fun resolveLink(articleUrl: String, link: String): String = webUrl(link, articleUrl).orEmpty()
 
 @Composable
 private fun StatusScreen(

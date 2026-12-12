@@ -13,13 +13,29 @@ object RetryClassifier {
         else -> FailureKind.MALFORMED_REQUEST
     }
 }
+/** Resolve a feed link before allowing it to leave the reader. */
+fun webUrl(value: String, base: String? = null): String? {
+    if (value.isBlank()) return null
+    val uri = try {
+        val link = URI(value.trim())
+        if (link.isAbsolute || base == null) link else URI(base).resolve(link)
+    } catch (_: java.net.URISyntaxException) {
+        return null
+    }
+    val scheme = uri.scheme?.lowercase()
+    if ((scheme != "https" && scheme != "http") || uri.host.isNullOrBlank() ||
+        uri.rawUserInfo != null || uri.port !in -1..65535) return null
+    return scheme + ":" + uri.toString().substringAfter(':')
+}
+
 fun canonicalUrl(value: String): String {
     val uri = URI(value.trim())
     val scheme = uri.scheme?.lowercase() ?: "https"
     val host = uri.host?.lowercase() ?: return value.trim()
     val port = if (uri.port == -1 || scheme == "https" && uri.port == 443 || scheme == "http" && uri.port == 80) -1 else uri.port
-    val path = uri.path?.ifBlank { "/" } ?: "/"
-    return URI(scheme, uri.userInfo, host, port, path.trimEnd('/').ifBlank { "/" }, uri.query, null).toString()
+    val origin = URI(scheme, null, host, port, null, null, null)
+    val path = uri.rawPath.orEmpty().trimEnd('/').ifBlank { "/" }
+    return origin.toString() + path + (uri.rawQuery?.let { "?$it" } ?: "")
 }
 
 fun incrementalStart(lastSuccessfulChangedAt: Long?, overlapSeconds: Long = 60): Long =

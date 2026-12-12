@@ -100,18 +100,20 @@ class EntryRepository(
     suspend fun savePosition(accountId: Long, entryId: Long, block: Int, offset: Int) =
         dao.upsertPosition(ReaderPositionEntity(accountId, entryId, block, offset, clock()))
 
-    suspend fun sendToKarakeep(entry: Entry) {
+    suspend fun sendToKarakeep(entry: Entry): Boolean {
+        val url = com.nedrichards.brooklet.model.webUrl(entry.url) ?: return false
         val route = dao.karakeepConfig(entry.accountId)?.preferredRoute ?: KarakeepRoute.MINIFLUX.name
         dao.queueKarakeep(PendingKarakeepEntity(
             accountId = entry.accountId,
             entryId = entry.id,
-            canonicalUrl = canonicalUrl(entry.url),
+            canonicalUrl = canonicalUrl(url),
             title = entry.title,
             route = route,
             state = "QUEUED",
             createdAt = clock(),
         ))
         scheduler.enqueueActionDelivery()
+        return true
     }
 
     suspend fun supportsPublicSharing(accountId: Long): Boolean =

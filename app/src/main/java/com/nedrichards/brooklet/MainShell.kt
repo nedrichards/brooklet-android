@@ -419,7 +419,7 @@ private fun MainShellBody(
                     true
                 }
                 InputCommand.SAVE -> { scope.launch { repository.setStarred(accountId, entry.id, !entry.starred) }; true }
-                InputCommand.KARAKEEP -> { scope.launch { repository.sendToKarakeep(entry) }; true }
+                InputCommand.KARAKEEP -> { scope.launch { queueBookmark(context, repository, entry) }; true }
                 InputCommand.BROWSER -> { openArticleInBrowser(context, entry); true }
                 InputCommand.SHARE -> { shareArticle(context, entry); true }
                 else -> false

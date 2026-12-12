@@ -91,7 +91,12 @@ import com.nedrichards.brooklet.designsystem.BrookletSpacing
 import com.nedrichards.brooklet.designsystem.BrookletWidths
 import com.nedrichards.brooklet.network.ArticleImageClient
 import com.nedrichards.brooklet.sync.EntryRepository
-import java.net.URI
+import android.content.ActivityNotFoundException
+import android.widget.Toast
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
+import com.nedrichards.brooklet.model.webUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
@@ -163,7 +168,7 @@ fun ReaderScreen(
         Unit
     }
     val save = { scope.launch { repository.setStarred(accountId, entryId, !current.starred) }; Unit }
-    val karakeep = { scope.launch { repository.sendToKarakeep(current) }; Unit }
+    val karakeep = { scope.launch { queueBookmark(context, repository, current) }; Unit }
     val handle: (InputCommand) -> Boolean = { command ->
         when (command) {
             InputCommand.READ -> {
@@ -205,6 +210,12 @@ fun ReaderScreen(
         onDispose { if (keyboard?.readerContent === callback) keyboard.readerContent = null }
     }
     LaunchedEffect(entryId, sideBySide) { contentFocus.requestFocus() }
+    val links = remember(context) {
+        object : UriHandler {
+            override fun openUri(uri: String) = launchWebAction(context, uri, share = false)
+        }
+    }
+    CompositionLocalProvider(LocalUriHandler provides links) {
     Scaffold(
         snackbarHost = snackbarHost,
         topBar = {
@@ -256,6 +267,7 @@ fun ReaderScreen(
             }
         }
         }
+    }
     }
 }
 
@@ -500,37 +512,8 @@ internal fun themeSafeArticleText(
     )
 )
 
-internal fun sanitiseInlineArticleHtml(html: String, articleUrl: String? = null): String {
-    val withoutActiveContent = html
-        .replace(Regex("(?is)<(script|style)\\b[^>]*>.*?</\\1\\s*>"), "")
-        .replace(Regex("(?is)<!--.*?-->"), "")
-    return Regex("(?is)<(/?)([a-z][a-z0-9]*)(?:\\s[^>]*)?/?>").replace(withoutActiveContent) { match ->
-        val closing = match.groupValues[1] == "/"
-        when (val name = match.groupValues[2].lowercase()) {
-            "strong", "b", "em", "i", "sup", "sub" -> if (closing) "</$name>" else "<$name>"
-            "s", "del" -> if (closing) "</strike>" else "<strike>"
-            "code" -> if (closing) "</tt>" else "<tt>"
-            "br" -> if (closing) "" else "<br>"
-            "a" -> when {
-                closing -> "</a>"
-                else -> safeWebHref(match.value, articleUrl)?.let { "<a href=\"$it\">" } ?: "<a>"
-            }
-            else -> ""
-        }
-    }
-}
-
-private fun safeWebHref(tag: String, articleUrl: String?): String? {
-    val hrefMatch = Regex("(?is)\\bhref\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))").find(tag) ?: return null
-    val href = hrefMatch.groups[1]?.value ?: hrefMatch.groups[2]?.value ?: hrefMatch.groups[3]?.value ?: return null
-    val resolved = runCatching {
-        if (articleUrl == null) URI(href) else URI(articleUrl).resolve(href)
-    }.getOrNull() ?: return null
-    return resolved.toString().takeIf {
-        resolved.scheme.equals("https", ignoreCase = true) || resolved.scheme.equals("http", ignoreCase = true)
-    }
-        ?.replace("\"", "&quot;")
-}
+internal fun sanitiseInlineArticleHtml(html: String, articleUrl: String? = null): String =
+    com.nedrichards.brooklet.model.HtmlDocumentParser.inlineHtml(html, articleUrl)
 
 @Composable
 private fun OnlineArticleImage(block: DocumentBlock.Image, articleUrl: String, online: Boolean) {
@@ -621,9 +604,8 @@ private fun Context.isOnline(): Boolean {
         capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
 }
 
-private fun resolveImageUrl(articleUrl: String, imageUrl: String): String? = runCatching {
-    URI(articleUrl).resolve(imageUrl).toString().takeIf { it.startsWith("https://", ignoreCase = true) }
-}.getOrNull()
+private fun resolveImageUrl(articleUrl: String, imageUrl: String): String? =
+    webUrl(imageUrl, articleUrl)?.takeIf { it.startsWith("https://") }
 
 private fun decodeSampledImage(bytes: ByteArray, targetSizePx: Int): ImageBitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -635,14 +617,32 @@ private fun decodeSampledImage(bytes: ByteArray, targetSizePx: Int): ImageBitmap
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
 }
 
-internal fun openArticleInBrowser(context: Context, entry: com.nedrichards.brooklet.model.Entry) {
-    context.startActivity(Intent(Intent.ACTION_VIEW, entry.url.toUri()))
+internal suspend fun queueBookmark(context: Context, repository: EntryRepository, entry: com.nedrichards.brooklet.model.Entry) {
+    val message = if (repository.sendToKarakeep(entry)) "Queued for Karakeep" else "This article has no valid web link."
+    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
 }
+
+internal fun openArticleInBrowser(context: Context, entry: com.nedrichards.brooklet.model.Entry) =
+    launchWebAction(context, entry.url, share = false)
 
 internal fun shareArticle(context: Context, entry: com.nedrichards.brooklet.model.Entry) = shareUrl(context, entry.url)
 
-private fun shareUrl(context: Context, url: String) {
-    context.startActivity(Intent.createChooser(
-        Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), null,
-    ))
+private fun shareUrl(context: Context, url: String) = launchWebAction(context, url, share = true)
+
+private fun launchWebAction(context: Context, url: String, share: Boolean) {
+    val link = webUrl(url)
+    if (link == null) {
+        Toast.makeText(context, "This article has no valid web link.", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val intent = if (share) Intent.createChooser(
+        Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null,
+    ) else Intent(Intent.ACTION_VIEW, link.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
+    try {
+        context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "No app is available for this link.", Toast.LENGTH_SHORT).show()
+    } catch (_: SecurityException) {
+        Toast.makeText(context, "Could not open this link.", Toast.LENGTH_SHORT).show()
+    }
 }

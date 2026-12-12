@@ -11,6 +11,25 @@ object HtmlDocumentParser {
     private val containers = setOf("div", "article", "section", "main", "body", "html", "figure", "header", "footer")
     private val richTags = setOf("a", "strong", "b", "em", "i", "code", "br", "sup", "sub", "s", "del")
 
+    private val inlineFormatting = org.jsoup.safety.Safelist.none()
+        .addTags("strong", "b", "em", "i", "br", "sup", "sub", "strike", "tt", "a")
+        .addAttributes("a", "href")
+        .addProtocols("a", "href", "http", "https")
+
+    fun inlineHtml(html: String, articleUrl: String?): String {
+        val document = Jsoup.parseBodyFragment(html)
+        document.select("script,style,noscript,template").remove()
+        document.select("s,del").tagName("strike")
+        document.select("code").tagName("tt")
+        document.select("a[href]").forEach { anchor ->
+            val link = webUrl(anchor.attr("href"), articleUrl)
+            if (link == null) anchor.removeAttr("href") else anchor.attr("href", link)
+        }
+        val clean = org.jsoup.safety.Cleaner(inlineFormatting).clean(document)
+        clean.outputSettings().prettyPrint(false)
+        return clean.body().html()
+    }
+
     fun parse(html: String): List<DocumentBlock> {
         val document = Jsoup.parseBodyFragment(html)
         document.outputSettings().prettyPrint(false)
