@@ -96,23 +96,33 @@ import kotlinx.serialization.Serializable
 @Serializable private data object DisconnectDestination : NavKey
 @Serializable private data object ReconnectDestination : NavKey
 
-class MainActivity : ComponentActivity() {
+// Opening a reader can mark an article read. Only the private Tile entry point
+// may supply an article id. The launcher always ignores external intent data.
+class TileReaderActivity : MainActivity() {
+    override fun tileEntryId(intent: Intent): Long? =
+        intent.getLongExtra(EXTRA_ENTRY_ID, -1L).takeIf { it > 0 }
+
+    companion object {
+        const val EXTRA_ENTRY_ID = "com.nedrichards.brooklet.wear.ENTRY_ID"
+    }
+}
+
+open class MainActivity : ComponentActivity() {
     private var deepLinkEntryId by mutableStateOf<Long?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        deepLinkEntryId = intent.entryId()
+        if (savedInstanceState == null) deepLinkEntryId = tileEntryId(intent)
         setContent { BrookletWearApp(deepLinkEntryId) { deepLinkEntryId = null } }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        deepLinkEntryId = intent.entryId()
+        deepLinkEntryId = tileEntryId(intent)
     }
 
-    private fun Intent.entryId(): Long? = data?.takeIf { it.scheme == "brooklet" && it.host == "entry" }
-        ?.pathSegments?.firstOrNull()?.toLongOrNull()
+    protected open fun tileEntryId(intent: Intent): Long? = null
 }
 
 @Composable

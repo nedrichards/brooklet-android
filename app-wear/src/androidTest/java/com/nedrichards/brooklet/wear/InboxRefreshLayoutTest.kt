@@ -251,4 +251,13 @@ class InboxRefreshLayoutTest {
         val file = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, name)
         file.outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
     }
+
+    @Test fun onlyTheLauncherAcceptsExternalActivityStarts() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        fun exported(type: Class<*>) = context.packageManager.getActivityInfo(
+            android.content.ComponentName(context, type), android.content.pm.PackageManager.ComponentInfoFlags.of(0),
+        ).exported
+        assertTrue(exported(MainActivity::class.java))
+        assertTrue(!exported(TileReaderActivity::class.java))
+    }
 }
