@@ -1,6 +1,8 @@
 package com.nedrichards.brooklet
 
 import android.content.Context
+import android.view.KeyEvent
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -301,13 +303,19 @@ class KeyboardJourneyTest {
         selected(6)
         compose.onNodeWithTag("keyboard-list-focus").performSemanticsAction(SemanticsActions.RequestFocus)
         compose.onNodeWithTag("keyboard-list-focus").assertIsFocused()
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val now = android.os.SystemClock.uptimeMillis()
-        instrumentation.sendKeySync(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_R, 0))
+        // Dispatch through the focused Compose view. System-wide injection can
+        // target a different window while the emulator is changing focus.
+        val downTime = android.os.SystemClock.uptimeMillis()
+        fun dispatch(action: Int, repeat: Int) = compose.runOnIdle {
+            hostView.dispatchKeyEvent(KeyEvent(downTime, android.os.SystemClock.uptimeMillis(), action, KeyEvent.KEYCODE_R, repeat))
+        }
+        assertTrue(dispatch(KeyEvent.ACTION_DOWN, 0))
         compose.waitUntil(5_000) { read(6) }
-        instrumentation.sendKeySync(android.view.KeyEvent(now, now + 100, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_R, 1))
-        instrumentation.sendKeySync(android.view.KeyEvent(now, now + 200, android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_R, 0))
+        selected(5)
+        assertTrue(dispatch(KeyEvent.ACTION_DOWN, 1))
+        dispatch(KeyEvent.ACTION_UP, 0)
         compose.waitForIdle()
+        selected(5)
         assertFalse(read(5))
     }
 
@@ -412,9 +420,15 @@ class KeyboardJourneyTest {
         title?.let { compose.onNodeWithText(it).assertIsDisplayed() }
     }
 
+    private lateinit var hostView: android.view.View
+
     private fun shell(restoration: StateRestorationTester? = null) {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as BrookletApplication
-        val content: @Composable () -> Unit = { BrookletTheme(dynamicColor = false) { MainShellContent(app, 1, repository, scheduler, undo) } }
+        val content: @Composable () -> Unit = {
+            val view = LocalView.current
+            SideEffect { hostView = view }
+            BrookletTheme(dynamicColor = false) { MainShellContent(app, 1, repository, scheduler, undo) }
+        }
         if (restoration == null) compose.setContent(content) else restoration.setContent(content)
         compose.waitForIdle()
         newestSeededEntryId?.let { id ->
