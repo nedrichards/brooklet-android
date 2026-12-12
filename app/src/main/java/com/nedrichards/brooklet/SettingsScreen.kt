@@ -55,7 +55,11 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
+import com.nedrichards.brooklet.network.isValidKarakeepEndpoint
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(
@@ -78,6 +82,10 @@ fun SettingsScreen(
     val pendingStar by pendingStarFlow.collectAsStateWithLifecycle(initialValue = 0)
     val pendingKarakeep by pendingKarakeepFlow.collectAsStateWithLifecycle(initialValue = 0)
     val syncActivity by application.scheduler.activity.collectAsStateWithLifecycle(initialValue = SyncActivity())
+    var storedConfig by remember(accountId) { mutableStateOf<KarakeepConfigEntity?>(null) }
+    var ready by remember(accountId) { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var settingsError by remember { mutableStateOf<String?>(null) }
     var route by remember { mutableStateOf("MINIFLUX") }
     var endpoint by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
@@ -97,6 +105,7 @@ fun SettingsScreen(
 
     LaunchedEffect(accountId) {
         dao.karakeepConfig(accountId)?.let {
+            storedConfig = it
             route = it.preferredRoute
             endpoint = it.directEndpoint.orEmpty()
         }
@@ -105,6 +114,7 @@ fun SettingsScreen(
             // the 30-day default.
             retention = policy.retainReadDays
         }
+        ready = true
     }
 
     Box(Modifier.fillMaxSize().padding(padding)) {
@@ -148,39 +158,49 @@ fun SettingsScreen(
                 }
             }
 
-            BrookletSection(
-                title = "Send to Karakeep",
-                supportingText = "Choose how Brooklet delivers articles. This never changes their read or starred state.",
-            ) {
-                Choice("Through Miniflux", route == "MINIFLUX") { route = "MINIFLUX" }
-                Choice("Direct from this device", route == "DIRECT") { route = "DIRECT" }
-                if (route == "MINIFLUX") {
-                    Text(
-                        "Uses the save integration configured in Miniflux. Private-network delivery may require INTEGRATION_ALLOW_PRIVATE_NETWORKS=1 on the Miniflux server.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    OutlinedTextField(
-                        endpoint,
-                        { endpoint = it },
-                        Modifier.keyboardEditing().fillMaxWidth(),
-                        label = { Text("Bookmarks endpoint") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
-                        keyboardActions = KeyboardActions(onNext = { apiKeyFocus.requestFocus() }),
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        apiKey,
-                        { apiKey = it },
-                        Modifier.keyboardEditing().fillMaxWidth().focusRequester(apiKeyFocus),
-                        label = { Text("API key (blank keeps current key)") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                        singleLine = true,
-                    )
-                }
+            if (ready) {
+                BrookletSection(
+                    title = "Send to Karakeep",
+                    supportingText = "Choose how Brooklet delivers articles. This never changes their read or starred state.",
+                ) {
+                    Choice("Through Miniflux", route == "MINIFLUX") {
+                        route = "MINIFLUX"
+                        settingsError = null
+                    }
+                    Choice("Direct from this device", route == "DIRECT") { route = "DIRECT" }
+                    if (route == "MINIFLUX") {
+                        Text(
+                            "Uses the save integration configured in Miniflux. Private-network delivery may require INTEGRATION_ALLOW_PRIVATE_NETWORKS=1 on the Miniflux server.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        OutlinedTextField(
+                            endpoint,
+                            { endpoint = it; settingsError = null },
+                            Modifier.keyboardEditing().fillMaxWidth(),
+                            enabled = !saving,
+                            label = { Text("HTTPS bookmarks endpoint") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                            keyboardActions = KeyboardActions(onNext = { apiKeyFocus.requestFocus() }),
+                            singleLine = true,
+                        )
+                        OutlinedTextField(
+                            apiKey,
+                            { apiKey = it; settingsError = null },
+                            Modifier.keyboardEditing().fillMaxWidth().focusRequester(apiKeyFocus),
+                            enabled = !saving,
+                            label = { Text("API key") },
+                            supportingText = {
+                                Text(if (storedConfig.canReuseKey(endpoint)) "Leave blank to keep the saved key."
+                                    else "Enter a key for this endpoint.")
+                            },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                            singleLine = true,
+                        )
+                    }
             }
 
             BrookletSection(
@@ -192,24 +212,52 @@ fun SettingsScreen(
                 Text("Article images are loaded from the network and never stored on disk.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
+            settingsError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(
                 modifier = Modifier.fillMaxWidth(),
+                enabled = !saving,
                 onClick = {
                     focusManager.clearFocus()
+                    val old = storedConfig
+                    val direct = route == "DIRECT"
+                    val url = endpoint.trim()
+                    val key = apiKey.trim()
+                    settingsError = when {
+                        direct && !isValidKarakeepEndpoint(url) ->
+                            "Enter an HTTPS endpoint without credentials, a query or a fragment."
+                        direct && key.isEmpty() && !old.canReuseKey(url) ->
+                            "Enter an API key for this endpoint."
+                        else -> null
+                    }
+                    if (settingsError != null || saving) return@Button
+                    val policy = StoragePolicyEntity(accountId, retention)
+                    val config = KarakeepConfigEntity(
+                        accountId, route, true, if (direct) url else old?.directEndpoint,
+                        old?.directKeyCiphertext, old?.directKeyIv,
+                    )
+                    saving = true
                     scope.launch {
-                        val old = dao.karakeepConfig(accountId)
-                        val encrypted = apiKey.takeIf(String::isNotBlank)?.let { TokenCipher().encrypt(it) }
-                        dao.upsertKarakeepConfig(KarakeepConfigEntity(
-                            accountId, route, true, endpoint.takeIf(String::isNotBlank),
-                            encrypted?.ciphertext ?: old?.directKeyCiphertext,
-                            encrypted?.iv ?: old?.directKeyIv,
-                        ))
-                        dao.upsertStoragePolicy(StoragePolicyEntity(accountId, retention))
-                        apiKey = ""
-                        onMessage("Karakeep and storage settings saved")
+                        try {
+                            val updated = if (direct && key.isNotEmpty()) {
+                                val encrypted = withContext(Dispatchers.IO) { TokenCipher().encrypt(key) }
+                                config.copy(directKeyCiphertext = encrypted.ciphertext, directKeyIv = encrypted.iv)
+                            } else config
+                            dao.saveSettings(updated, policy)
+                            storedConfig = updated
+                            endpoint = updated.directEndpoint.orEmpty()
+                            apiKey = ""
+                            onMessage("Karakeep and storage settings saved")
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            settingsError = "Could not save settings. Try again."
+                        } finally {
+                            saving = false
+                        }
                     }
                 },
-            ) { Text("Save Karakeep and storage settings") }
+            ) { Text(if (saving) "Saving…" else "Save Karakeep and storage settings") }
+            }
 
             BrookletSection(
                 title = "Set up a watch",
@@ -281,6 +329,10 @@ fun SettingsScreen(
         )
     }
 }
+
+internal fun KarakeepConfigEntity?.canReuseKey(endpoint: String): Boolean =
+    this != null && directEndpoint?.trim() == endpoint.trim() &&
+        directKeyCiphertext != null && directKeyIv != null
 
 internal fun syncSummary(
     activity: SyncActivity,

@@ -116,6 +116,11 @@ class MinifluxClient(
     }
 }
 
+fun isValidKarakeepEndpoint(value: String): Boolean = runCatching {
+    val url = MinifluxClient.requireHttps(value)
+    url.fragment == null && url.query == null
+}.getOrDefault(false)
+
 class KarakeepClient(
     endpoint: String,
     private val apiKey: String,

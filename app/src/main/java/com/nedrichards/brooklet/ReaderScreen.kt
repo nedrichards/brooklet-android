@@ -89,7 +89,6 @@ import androidx.lifecycle.Lifecycle
 import com.nedrichards.brooklet.model.DocumentBlock
 import com.nedrichards.brooklet.designsystem.BrookletSpacing
 import com.nedrichards.brooklet.designsystem.BrookletWidths
-import com.nedrichards.brooklet.model.KarakeepRoute
 import com.nedrichards.brooklet.network.ArticleImageClient
 import com.nedrichards.brooklet.sync.EntryRepository
 import java.net.URI
@@ -164,7 +163,7 @@ fun ReaderScreen(
         Unit
     }
     val save = { scope.launch { repository.setStarred(accountId, entryId, !current.starred) }; Unit }
-    val karakeep = { scope.launch { repository.sendToKarakeep(current, KarakeepRoute.MINIFLUX) }; Unit }
+    val karakeep = { scope.launch { repository.sendToKarakeep(current) }; Unit }
     val handle: (InputCommand) -> Boolean = { command ->
         when (command) {
             InputCommand.READ -> {

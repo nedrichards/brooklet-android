@@ -138,6 +138,13 @@ abstract class BrookletDao {
     @Upsert abstract suspend fun upsertStoragePolicy(value: StoragePolicyEntity)
     @Query("SELECT * FROM storage_policy WHERE accountId = :accountId") abstract suspend fun storagePolicy(accountId: Long): StoragePolicyEntity?
 
+    @Transaction
+    open suspend fun saveSettings(config: KarakeepConfigEntity, policy: StoragePolicyEntity) {
+        check(account()?.id == config.accountId && policy.accountId == config.accountId)
+        upsertKarakeepConfig(config)
+        upsertStoragePolicy(policy)
+    }
+
     /** Removes every local record belonging to the account in one transaction. */
     @Transaction
     open suspend fun deleteAccountAndLocalData(accountId: Long) {

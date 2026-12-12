@@ -419,7 +419,7 @@ private fun MainShellBody(
                     true
                 }
                 InputCommand.SAVE -> { scope.launch { repository.setStarred(accountId, entry.id, !entry.starred) }; true }
-                InputCommand.KARAKEEP -> { scope.launch { repository.sendToKarakeep(entry, com.nedrichards.brooklet.model.KarakeepRoute.MINIFLUX) }; true }
+                InputCommand.KARAKEEP -> { scope.launch { repository.sendToKarakeep(entry) }; true }
                 InputCommand.BROWSER -> { openArticleInBrowser(context, entry); true }
                 InputCommand.SHARE -> { shareArticle(context, entry); true }
                 else -> false

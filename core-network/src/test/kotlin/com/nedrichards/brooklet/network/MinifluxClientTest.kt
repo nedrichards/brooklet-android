@@ -125,4 +125,10 @@ class MinifluxClientTest {
     }
 
     private fun client() = MinifluxClient(server.url("/").toString(), "secret", allowInsecureForTests = true)
+
+    @Test fun directBookmarkEndpointRequiresPlainHttpsAddress() {
+        assertEquals(true, isValidKarakeepEndpoint("https://host.example/api/bookmarks"))
+        listOf("", "http://host.example", "https://user@host.example", "https://host.example/?key=secret",
+            "https://host.example/#part").forEach { assertEquals(false, isValidKarakeepEndpoint(it)) }
+    }
 }

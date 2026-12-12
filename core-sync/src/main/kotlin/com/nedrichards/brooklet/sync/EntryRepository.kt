@@ -100,13 +100,14 @@ class EntryRepository(
     suspend fun savePosition(accountId: Long, entryId: Long, block: Int, offset: Int) =
         dao.upsertPosition(ReaderPositionEntity(accountId, entryId, block, offset, clock()))
 
-    suspend fun sendToKarakeep(entry: Entry, route: KarakeepRoute) {
+    suspend fun sendToKarakeep(entry: Entry) {
+        val route = dao.karakeepConfig(entry.accountId)?.preferredRoute ?: KarakeepRoute.MINIFLUX.name
         dao.queueKarakeep(PendingKarakeepEntity(
             accountId = entry.accountId,
             entryId = entry.id,
             canonicalUrl = canonicalUrl(entry.url),
             title = entry.title,
-            route = route.name,
+            route = route,
             state = "QUEUED",
             createdAt = clock(),
         ))

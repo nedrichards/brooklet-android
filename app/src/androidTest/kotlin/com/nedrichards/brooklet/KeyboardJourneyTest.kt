@@ -57,6 +57,21 @@ class KeyboardJourneyTest {
         undo = InboxUndoViewModel(1, repository, SavedStateHandle())
     }
 
+    @Test fun readerQueuesBookmarkUsingSavedDeliveryRoute() {
+        seed(1)
+        runBlocking {
+            database.dao().upsertKarakeepConfig(com.nedrichards.brooklet.database.KarakeepConfigEntity(
+                1, "DIRECT", true, "https://bookmarks.example/api/bookmarks", byteArrayOf(1), byteArrayOf(2),
+            ))
+        }
+        shell()
+        compose.onNodeWithTag("entry-1").performClick()
+        readerDisplayed()
+        compose.onNodeWithContentDescription("More article actions").performClick()
+        compose.onNodeWithText("Send to Karakeep").performClick()
+        compose.waitUntil(5_000) { runBlocking { database.dao().pendingKarakeep().singleOrNull()?.route == "DIRECT" } }
+    }
+
     @Test fun arrowsFromHeaderSkipDatesRevealOffscreenAndNeverMarkRead() {
         seed(40)
         shell()
