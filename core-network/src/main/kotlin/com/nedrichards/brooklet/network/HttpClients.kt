@@ -3,8 +3,12 @@ package com.nedrichards.brooklet.network
 import com.nedrichards.brooklet.model.FailureKind
 import com.nedrichards.brooklet.model.MinifluxEntryQuery
 import com.nedrichards.brooklet.model.RetryClassifier
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
+import java.io.IOException
+import kotlin.coroutines.resumeWithException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
@@ -92,12 +96,12 @@ class MinifluxClient(
     private suspend inline fun <reified T> postEmpty(path: String): T = request(Request.Builder().url(url(path)).post(ByteArray(0).toRequestBody()).authenticated().build())
 
     @OptIn(ExperimentalSerializationApi::class)
-    private suspend inline fun <reified T> request(request: Request): T = withContext(Dispatchers.IO) {
-        http.newCall(request).execute().use { response ->
+    private suspend inline fun <reified T> request(request: Request): T =
+        http.newCall(request).consume { response ->
             if (!response.isSuccessful) throw ApiException(response.code, "Miniflux request failed (${response.code})", RetryClassifier.classify(response.code))
             if (T::class == Unit::class) Unit as T else response.body.byteStream().use { json.decodeFromStream<T>(it) }
         }
-    }
+
     private fun Request.Builder.authenticated() = header("X-Auth-Token", token).header("Accept", "application/json")
     private fun url(path: String) = base.newBuilder().addPathSegments(path.substringBefore('?')).apply {
         path.substringAfter('?', "").split('&').filter { it.contains('=') }.forEach { pair ->
@@ -128,15 +132,26 @@ class KarakeepClient(
     private val json: Json = Json { ignoreUnknownKeys = true },
 ) {
     private val url = MinifluxClient.requireHttps(endpoint)
-    suspend fun save(urlToSave: String, title: String) = withContext(Dispatchers.IO) {
+    suspend fun save(urlToSave: String, title: String) {
         val request = Request.Builder().url(url)
             .header("Authorization", "Bearer $apiKey")
             .post(json.encodeToString(KarakeepBookmarkRequest(url = urlToSave, title = title)).toRequestBody("application/json".toMediaType()))
             .build()
-        http.newCall(request).execute().use { response ->
+        http.newCall(request).consume { response ->
             if (!response.isSuccessful && response.code != 409) throw ApiException(response.code, "Karakeep request failed (${response.code})", RetryClassifier.classify(response.code))
         }
     }
+}
+
+/** Keep cancellation connected until the response body has finished streaming. */
+private suspend fun <T> Call.consume(read: (Response) -> T): T = suspendCancellableCoroutine { continuation ->
+    continuation.invokeOnCancellation { cancel() }
+    enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
+        override fun onResponse(call: Call, response: Response) {
+            continuation.resumeWith(runCatching { response.use(read) })
+        }
+    })
 }
 
 /**

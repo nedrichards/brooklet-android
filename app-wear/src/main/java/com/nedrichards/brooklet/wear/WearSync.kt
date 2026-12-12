@@ -181,6 +181,7 @@ class WearSyncEngine(
             runCatching { client.saveToIntegration(item.entryId) }
                 .onSuccess { dao.acknowledgeKarakeep(item.entryId) }
                 .onFailure { error ->
+                    if (error is CancellationException) throw error
                     dao.recordKarakeepFailure(item.entryId, safeError(error))
                     if (error is java.io.IOException || error is ApiException && error.kind == FailureKind.RETRYABLE) throw error
                 }
