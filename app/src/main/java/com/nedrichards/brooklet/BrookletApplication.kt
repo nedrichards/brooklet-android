@@ -8,9 +8,10 @@ import com.nedrichards.brooklet.sync.WorkManagerSyncScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.NonCancellable
+import com.nedrichards.brooklet.sync.SyncWorker
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.Channel
 import com.nedrichards.brooklet.database.ReaderPositionEntity
 
@@ -27,10 +28,18 @@ class BrookletApplication : Application() {
     }
 
     suspend fun disconnectAccountAndDeleteLocalData(accountId: Long) {
-        scheduler.cancelAll()
-        withTimeoutOrNull(5_000) { scheduler.activity.first { !it.isActive } }
-        database.dao().deleteAccountAndLocalData(accountId)
-        TokenCipher().deleteKey()
+        // Removing the account disposes Settings and cancels its UI scope. Complete
+        // key removal and cache cleanup even when that happens during the write.
+        withContext(NonCancellable + Dispatchers.IO) {
+            scheduler.cancelAllAndAwait()
+            SyncWorker.exclusive {
+                database.dao().deleteAccountAndLocalData(accountId)
+                wearProvisioning.clearRequests()
+                repository.clearReaderCache()
+                clearReaderCaches()
+                TokenCipher().deleteKey()
+            }
+        }
     }
 
     override fun onCreate() {

@@ -52,6 +52,11 @@ class WearProvisioningController(private val context: Context) {
         }
     }
 
+    fun clearRequests() {
+        requests.clear()
+        _pending.value = emptyList()
+    }
+
     suspend fun receiveRequest(sourceNodeId: String, bytes: ByteArray) {
         val request = runCatching { json.decodeFromString<WearProvisioningRequestV1>(bytes.decodeToString()) }.getOrNull() ?: return
         if (request.watchNodeId != sourceNodeId || request.nonce.length < 16) return

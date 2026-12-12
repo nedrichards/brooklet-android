@@ -35,6 +35,8 @@ class EntryRepository(
 
     private val parsedDocuments = ParsedDocumentCache(maxEntries = 3)
 
+    fun clearReaderCache() = parsedDocuments.clear()
+
     fun searchFeeds(accountId: Long, scope: String): Flow<List<Feed>> =
         dao.observeSearchFeeds(accountId, scope).map { values ->
             values.map { Feed(it.id, it.categoryId, it.title, it.siteUrl, it.feedUrl) }
@@ -166,6 +168,9 @@ class EntryRepository(
         private val values = object : LinkedHashMap<Long, Cached>(maxEntries, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Cached>?): Boolean = size > maxEntries
         }
+
+        @Synchronized
+        fun clear() = values.clear()
 
         @Synchronized
         fun getOrParse(entryId: Long, html: String): List<com.nedrichards.brooklet.model.DocumentBlock> {

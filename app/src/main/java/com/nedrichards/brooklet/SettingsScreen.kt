@@ -90,6 +90,7 @@ fun SettingsScreen(
     var endpoint by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
     var retention by remember { mutableStateOf<Int?>(30) }
+    var disconnecting by remember { mutableStateOf(false) }
     var disconnectConfirmation by remember { mutableStateOf(false) }
     val apiKeyFocus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -152,6 +153,7 @@ fun SettingsScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp),
                     ) { Text(if (syncActivity.cancellable && syncActivity.isActive) "Stop sync" else "Sync now") }
                     OutlinedButton(
+                        enabled = !disconnecting && !saving,
                         onClick = { disconnectConfirmation = true },
                         contentPadding = PaddingValues(horizontal = 12.dp),
                     ) { Text("Disconnect account") }
@@ -322,7 +324,18 @@ fun SettingsScreen(
             confirmButton = {
                 Button(onClick = {
                     disconnectConfirmation = false
-                    scope.launch { application.disconnectAccountAndDeleteLocalData(accountId) }
+                    disconnecting = true
+                    scope.launch {
+                        try {
+                            application.disconnectAccountAndDeleteLocalData(accountId)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            onMessage("Could not finish removing the account. Try again.")
+                        } finally {
+                            disconnecting = false
+                        }
+                    }
                 }) { Text("Delete local data") }
             },
             dismissButton = { TextButton(onClick = { disconnectConfirmation = false }) { Text("Cancel") } },

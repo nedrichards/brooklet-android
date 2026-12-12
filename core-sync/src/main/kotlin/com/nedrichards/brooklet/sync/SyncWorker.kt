@@ -66,6 +66,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
     companion object {
         private val syncMutex = Mutex()
+
+        /** A cancelled worker may still be finishing its last transaction. */
+        suspend fun <T> exclusive(block: suspend () -> T): T = syncMutex.withLock { block() }
     }
 }
 

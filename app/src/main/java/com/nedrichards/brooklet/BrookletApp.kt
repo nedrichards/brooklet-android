@@ -56,7 +56,7 @@ fun BrookletApp(sharedUrl: String? = null, onSharedUrlHandled: () -> Unit = {}) 
                     val account = state.account
                     if (account == null) SetupScreen(application)
                     else if (sharedUrl != null) SubscribeScreen(application, account.id, sharedUrl, onDismiss = onSharedUrlHandled)
-                    else InitialSyncGate(application, account.id)
+                    else InitialSyncGate(application, account.id, account.createdAt)
                 }
             }
         }
@@ -69,7 +69,7 @@ private sealed interface AccountLoadState {
 }
 
 @Composable
-private fun InitialSyncGate(application: BrookletApplication, accountId: Long) {
+private fun InitialSyncGate(application: BrookletApplication, accountId: Long, accountGeneration: Long) {
     val dao = application.database.dao()
     val cursorFlow = remember(accountId, dao) { dao.observeCursor(accountId) }
     val syncFlow = remember(accountId, dao) { dao.observeSyncState(accountId) }
@@ -96,6 +96,7 @@ private fun InitialSyncGate(application: BrookletApplication, accountId: Long) {
         MainShell(
             application = application,
             accountId = accountId,
+            accountGeneration = accountGeneration,
             suppressNewEntryNotifications = cursor?.lastSuccessfulSyncAt
                 ?.let { it < sessionStartedAt - FOREGROUND_SYNC_MAX_AGE_MS }
                 ?: true,

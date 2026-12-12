@@ -123,6 +123,11 @@ private val articleImageCache by lazy {
     }
 }
 
+internal fun clearReaderCaches() {
+    articleImageCache.evictAll()
+    articleTextCache.evictAll()
+}
+
 private data class ArticleTextKey(val html: String, val articleUrl: String, val linkColor: Color)
 private val articleTextCache = object : LruCache<ArticleTextKey, AnnotatedString>(2 * 1024 * 1024) {
     override fun sizeOf(key: ArticleTextKey, value: AnnotatedString): Int =

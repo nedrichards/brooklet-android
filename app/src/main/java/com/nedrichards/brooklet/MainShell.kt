@@ -184,6 +184,7 @@ fun MainShell(
     application: BrookletApplication,
     accountId: Long,
     suppressNewEntryNotifications: Boolean = false,
+    accountGeneration: Long = 0,
 ) {
     val undoFactory = remember(accountId, application.repository) {
         viewModelFactory {
@@ -197,7 +198,7 @@ fun MainShell(
         }
     }
     val undoViewModel: InboxUndoViewModel = viewModel(
-        key = "inbox-undo-$accountId",
+        key = "inbox-undo-$accountId-$accountGeneration",
         factory = undoFactory,
     )
     MainShellContent(
