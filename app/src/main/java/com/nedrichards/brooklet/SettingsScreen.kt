@@ -1,6 +1,10 @@
 package com.nedrichards.brooklet
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.Role
+import com.nedrichards.brooklet.designsystem.BrookletInlineError
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -165,11 +169,13 @@ fun SettingsScreen(
                     title = "Send to Karakeep",
                     supportingText = "Choose how Brooklet delivers articles. This never changes their read or starred state.",
                 ) {
-                    Choice("Through Miniflux", route == "MINIFLUX") {
-                        route = "MINIFLUX"
-                        settingsError = null
+                    Column(Modifier.selectableGroup()) {
+                        Choice("Through Miniflux", route == "MINIFLUX", !saving) {
+                            route = "MINIFLUX"
+                            settingsError = null
+                        }
+                        Choice("Direct from this device", route == "DIRECT", !saving) { route = "DIRECT" }
                     }
-                    Choice("Direct from this device", route == "DIRECT") { route = "DIRECT" }
                     if (route == "MINIFLUX") {
                         Text(
                             "Uses the save integration configured in Miniflux. Private-network delivery may require INTEGRATION_ALLOW_PRIVATE_NETWORKS=1 on the Miniflux server.",
@@ -203,62 +209,66 @@ fun SettingsScreen(
                             singleLine = true,
                         )
                     }
-            }
+                }
 
-            BrookletSection(
-                title = "Offline storage",
-                supportingText = "Unread, starred, recently opened, and pending articles are always protected.",
-            ) {
-                listOf(7, 30, 90).forEach { days -> Choice("Keep read articles for $days days", retention == days) { retention = days } }
-                Choice("Keep read articles indefinitely", retention == null) { retention = null }
-                Text("Article images are loaded from the network and never stored on disk.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-
-            settingsError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Button(
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !saving,
-                onClick = {
-                    focusManager.clearFocus()
-                    val old = storedConfig
-                    val direct = route == "DIRECT"
-                    val url = endpoint.trim()
-                    val key = apiKey.trim()
-                    settingsError = when {
-                        direct && !isValidKarakeepEndpoint(url) ->
-                            "Enter an HTTPS endpoint without credentials, a query or a fragment."
-                        direct && key.isEmpty() && !old.canReuseKey(url) ->
-                            "Enter an API key for this endpoint."
-                        else -> null
-                    }
-                    if (settingsError != null || saving) return@Button
-                    val policy = StoragePolicyEntity(accountId, retention)
-                    val config = KarakeepConfigEntity(
-                        accountId, route, true, if (direct) url else old?.directEndpoint,
-                        old?.directKeyCiphertext, old?.directKeyIv,
-                    )
-                    saving = true
-                    scope.launch {
-                        try {
-                            val updated = if (direct && key.isNotEmpty()) {
-                                val encrypted = withContext(Dispatchers.IO) { TokenCipher().encrypt(key) }
-                                config.copy(directKeyCiphertext = encrypted.ciphertext, directKeyIv = encrypted.iv)
-                            } else config
-                            dao.saveSettings(updated, policy)
-                            storedConfig = updated
-                            endpoint = updated.directEndpoint.orEmpty()
-                            apiKey = ""
-                            onMessage("Karakeep and storage settings saved")
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            settingsError = "Could not save settings. Try again."
-                        } finally {
-                            saving = false
+                BrookletSection(
+                    title = "Offline storage",
+                    supportingText = "Unread, starred, recently opened, and pending articles are always protected.",
+                ) {
+                    Column(Modifier.selectableGroup()) {
+                        listOf(7, 30, 90).forEach { days ->
+                            Choice("Keep read articles for $days days", retention == days, !saving) { retention = days }
                         }
+                        Choice("Keep read articles indefinitely", retention == null, !saving) { retention = null }
                     }
-                },
-            ) { Text(if (saving) "Saving…" else "Save Karakeep and storage settings") }
+                    Text("Article images are loaded from the network and never stored on disk.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+
+                settingsError?.let { BrookletInlineError(it) }
+                Button(
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !saving,
+                    onClick = {
+                        focusManager.clearFocus()
+                        val old = storedConfig
+                        val direct = route == "DIRECT"
+                        val url = endpoint.trim()
+                        val key = apiKey.trim()
+                        settingsError = when {
+                            direct && !isValidKarakeepEndpoint(url) ->
+                                "Enter an HTTPS endpoint without credentials, a query or a fragment."
+                            direct && key.isEmpty() && !old.canReuseKey(url) ->
+                                "Enter an API key for this endpoint."
+                            else -> null
+                        }
+                        if (settingsError != null || saving) return@Button
+                        val policy = StoragePolicyEntity(accountId, retention)
+                        val config = KarakeepConfigEntity(
+                            accountId, route, true, if (direct) url else old?.directEndpoint,
+                            old?.directKeyCiphertext, old?.directKeyIv,
+                        )
+                        saving = true
+                        scope.launch {
+                            try {
+                                val updated = if (direct && key.isNotEmpty()) {
+                                    val encrypted = withContext(Dispatchers.IO) { TokenCipher().encrypt(key) }
+                                    config.copy(directKeyCiphertext = encrypted.ciphertext, directKeyIv = encrypted.iv)
+                                } else config
+                                dao.saveSettings(updated, policy)
+                                storedConfig = updated
+                                endpoint = updated.directEndpoint.orEmpty()
+                                apiKey = ""
+                                onMessage("Karakeep and storage settings saved")
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                settingsError = "Could not save settings. Try again."
+                            } finally {
+                                saving = false
+                            }
+                        }
+                    },
+                ) { Text(if (saving) "Saving…" else "Save Karakeep and storage settings") }
             }
 
             BrookletSection(
@@ -389,10 +399,11 @@ internal fun diagnosticTimestamp(
 }
 
 @Composable
-private fun Choice(label: String, selected: Boolean, onClick: () -> Unit) = Row(
-    Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 2.dp),
+private fun Choice(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
     verticalAlignment = Alignment.CenterVertically,
 ) {
-    RadioButton(selected, onClick)
+    RadioButton(selected, onClick = null, enabled = enabled, modifier = Modifier.padding(end = 12.dp))
     Text(label, style = MaterialTheme.typography.bodyMedium)
 }

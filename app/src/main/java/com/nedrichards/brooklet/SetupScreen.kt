@@ -3,6 +3,8 @@ package com.nedrichards.brooklet
 import com.nedrichards.brooklet.network.serviceError
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -89,7 +91,7 @@ fun SetupScreen(application: BrookletApplication) {
         }
         Unit
     }
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
     Column(
         Modifier.widthIn(max = BrookletWidths.form).fillMaxWidth().align(Alignment.Center)
             .verticalScroll(rememberScrollState()).padding(horizontal = BrookletSpacing.screenComfortable, vertical = 48.dp),

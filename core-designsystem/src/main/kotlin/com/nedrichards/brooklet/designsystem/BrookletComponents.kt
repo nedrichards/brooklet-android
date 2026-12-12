@@ -7,6 +7,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.FlowRowScope
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -159,7 +165,7 @@ fun BrookletInlineError(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
         shape = BrookletShapes.media,
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
@@ -188,7 +194,7 @@ fun BrookletSection(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(Modifier.padding(BrookletSpacing.section), verticalArrangement = Arrangement.spacedBy(BrookletSpacing.compact)) {
-            Text(title, style = MaterialTheme.typography.titleLarge)
+            Text(title, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
             supportingText?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -200,10 +206,11 @@ fun BrookletSection(
 @Composable
 fun BrookletActionRow(
     modifier: Modifier = Modifier,
-    content: @Composable RowScope.() -> Unit,
-) = Row(
+    content: @Composable FlowRowScope.() -> Unit,
+) = FlowRow(
     modifier = modifier.fillMaxWidth(),
     horizontalArrangement = Arrangement.spacedBy(BrookletSpacing.compact),
+    verticalArrangement = Arrangement.spacedBy(BrookletSpacing.compact),
     content = content,
 )
 

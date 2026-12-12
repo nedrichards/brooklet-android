@@ -1,6 +1,9 @@
 package com.nedrichards.brooklet
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -103,7 +106,7 @@ private fun InitialSyncGate(application: BrookletApplication, accountId: Long, a
         )
     } else {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 BrookletContextIcon(
                     icon = Icons.Rounded.WaterDrop,
                     containerColor = androidx.compose.material3.MaterialTheme.colorScheme.primaryContainer,
