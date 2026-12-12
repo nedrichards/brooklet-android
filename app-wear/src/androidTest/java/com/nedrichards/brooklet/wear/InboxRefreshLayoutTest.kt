@@ -260,4 +260,14 @@ class InboxRefreshLayoutTest {
         assertTrue(exported(MainActivity::class.java))
         assertTrue(!exported(TileReaderActivity::class.java))
     }
+
+    @Test fun aMissingTileArticleOffersAWayBack() {
+        var back = false
+        compose.setContent {
+            MaterialTheme { AppScaffold { UnavailableArticle { back = true } } }
+        }
+        compose.onNodeWithText("This article is no longer available").assertIsDisplayed()
+        compose.onNodeWithText("Back").performClick()
+        compose.runOnIdle { assertTrue(back) }
+    }
 }
