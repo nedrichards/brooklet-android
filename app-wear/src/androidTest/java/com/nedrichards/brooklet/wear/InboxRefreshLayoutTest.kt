@@ -270,4 +270,18 @@ class InboxRefreshLayoutTest {
         compose.onNodeWithText("Back").performClick()
         compose.runOnIdle { assertTrue(back) }
     }
+
+    @Test fun retryIsVisibleOnTheRoundSetupScreen() {
+        var retries = 0
+        val state = WatchSetupState(retryAvailable = true, status = "Can’t reach your phone. Keep both devices awake and nearby.")
+        compose.setContent {
+            MaterialTheme {
+                AppScaffold {
+                    SetupContent(state, reconnect = false, directDevelopmentSetup = false) { retries++ }
+                }
+            }
+        }
+        compose.onNodeWithText("Try again").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, retries) }
+    }
 }

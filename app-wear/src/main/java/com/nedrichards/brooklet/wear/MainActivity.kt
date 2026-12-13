@@ -11,6 +11,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.OverscrollEffect
 import androidx.compose.foundation.rememberOverscrollEffect
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,6 +52,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -65,6 +70,7 @@ import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
@@ -225,38 +231,37 @@ internal fun SetupContent(
     directDevelopmentSetup: Boolean,
     onRetry: () -> Unit,
 ) {
-    WearList { _ ->
-        item { ListHeader { Text("Brooklet") } }
+    val retry = if (state.retryAvailable && !state.requesting) EdgeAction("Try again", onRetry) else null
+    WearList(edgeAction = retry) {
         item {
-            Text(
-                when {
-                    reconnect && directDevelopmentSetup -> "Reconnect Brooklet"
-                    reconnect -> "Reconnect using your phone"
-                    directDevelopmentSetup -> "Setting up Brooklet"
-                    else -> "Set up using your phone"
-                },
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
+            ListHeader {
+                Text(
+                    when {
+                        reconnect -> "Reconnect watch"
+                        directDevelopmentSetup -> "Brooklet"
+                        else -> "Set up Brooklet"
+                    },
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         if (reconnect) item {
             Text(
                 "Approval replaces this watch's cached articles and queued watch actions. Phone and Miniflux data are unchanged.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
-        item { Text(state.status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp)) }
-        if (state.retryAvailable) {
-            item {
-                Button(
-                    onClick = onRetry,
-                    enabled = !state.requesting,
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                    label = { Text("Try again") },
-                )
-            }
+        item {
+            Text(
+                state.status,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
     }
 }
@@ -758,9 +763,10 @@ internal fun shouldAutomaticallyMarkRead(
 
 @Composable
 internal fun UnavailableArticle(onBack: () -> Unit) {
-    WearList {
-        item { Text("This article is no longer available", modifier = Modifier.fillMaxWidth().padding(16.dp)) }
-        item { Button(onClick = onBack, modifier = Modifier.fillMaxWidth(), label = { Text("Back") }) }
+    WearList(edgeAction = EdgeAction("Back", onBack)) {
+        item {
+            Text("This article is no longer available", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(16.dp))
+        }
     }
 }
 
@@ -899,9 +905,12 @@ private fun DisconnectScreen(application: BrookletWearApplication, onDisconnecte
     }
 }
 
+private data class EdgeAction(val label: String, val onClick: () -> Unit)
+
 @Composable
 private fun WearList(
     modifier: Modifier = Modifier,
+    edgeAction: EdgeAction? = null,
     initialAnchorItemIndex: Int = 0,
     initialAnchorItemScrollOffset: Int = 0,
     onPositionChanged: ((Int, Int) -> Unit)? = null,
@@ -927,7 +936,7 @@ private fun WearList(
             onPositionChanged?.invoke(state.anchorItemIndex, state.anchorItemScrollOffset)
         }
     }
-    ScreenScaffold(scrollState = state) { padding ->
+    val list: @Composable BoxScope.(PaddingValues) -> Unit = { padding ->
         TransformingLazyColumn(
             state = state,
             contentPadding = padding,
@@ -936,6 +945,22 @@ private fun WearList(
         ) {
             content(state)
         }
+    }
+    if (edgeAction == null) {
+        ScreenScaffold(scrollState = state, content = list)
+    } else {
+        ScreenScaffold(
+            scrollState = state,
+            edgeButton = {
+                EdgeButton(
+                    onClick = edgeAction.onClick,
+                    modifier = Modifier.scrollable(
+                        state, Orientation.Vertical, reverseDirection = true, overscrollEffect = rememberOverscrollEffect(),
+                    ),
+                ) { Text(edgeAction.label) }
+            },
+            content = list,
+        )
     }
 }
 

@@ -131,7 +131,7 @@ class WatchProvisioningManager(private val context: Context) {
             _state.value = WatchSetupState(
                 phoneAvailable = false,
                 retryAvailable = true,
-                status = "Your phone is not reachable yet. Keep both devices awake and connected.",
+                status = "Can’t reach your phone. Keep both devices awake and nearby.",
             )
             return
         }
@@ -165,7 +165,7 @@ class WatchProvisioningManager(private val context: Context) {
             }.isSuccess
         }
         _state.value = if (delivered > 0) {
-            WatchSetupState(phoneAvailable = true, status = "Open Brooklet settings on your phone to approve this watch")
+            WatchSetupState(phoneAvailable = true, status = "Open Brooklet settings on your phone to approve this watch.")
         } else {
             preferences.edit { clear() }
             WatchSetupState(
