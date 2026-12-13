@@ -84,11 +84,18 @@ class InboxUndoJourneyTest {
         undoViewModel = InboxUndoViewModel(ACCOUNT_ID, repository, savedState)
     }
 
+    private fun swipeArticle(title: String) {
+        compose.onNodeWithText(title).performTouchInput { swipeLeft() }
+        // The row triggers its Room write only when the dismiss animation settles.
+        // Drive the Compose clock first, then let each test await the database result.
+        compose.waitForIdle()
+    }
+
     @Test fun swipeUndoRestoresRoomMutationInboxRowAndShowsConfirmation() {
         seed(entry(1, "Undo me", 2))
         showInbox()
 
-        compose.onNodeWithText("Undo me").performTouchInput { swipeLeft() }
+        swipeArticle("Undo me")
         compose.waitUntil(5_000) { isRead(1) }
         waitForUndoSnackbar()
         compose.onNodeWithText("Undo").assertIsDisplayed().performClick()
@@ -104,9 +111,9 @@ class InboxUndoJourneyTest {
         seed(entry(1, "First", 2), entry(2, "Second", 1))
         showInbox()
 
-        compose.onNodeWithText("First").performTouchInput { swipeLeft() }
+        swipeArticle("First")
         compose.waitUntil(5_000) { isRead(1) }
-        compose.onNodeWithText("Second").performTouchInput { swipeLeft() }
+        swipeArticle("Second")
         compose.waitUntil(5_000) { isRead(2) }
 
         compose.onNodeWithText("Marked 2 articles read").assertIsDisplayed()
@@ -131,7 +138,7 @@ class InboxUndoJourneyTest {
         compose.onNodeWithTag("entry-list").performScrollToIndex(19)
         compose.onNodeWithText("Date boundary").assertIsDisplayed()
 
-        compose.onNodeWithText("Date boundary").performTouchInput { swipeLeft() }
+        swipeArticle("Date boundary")
         compose.waitUntil(5_000) { isRead(50) }
         val anchorBeforeUndo = compose.onNodeWithText("Today 2")
             .assertIsDisplayed().getUnclippedBoundsInRoot().top.value
@@ -153,7 +160,7 @@ class InboxUndoJourneyTest {
 
         compose.onNodeWithTag("entry-list").performScrollToIndex(19)
         compose.onNodeWithText("Date boundary").assertIsDisplayed()
-        compose.onNodeWithText("Date boundary").performTouchInput { swipeLeft() }
+        swipeArticle("Date boundary")
         compose.waitUntil(5_000) { isRead(50) }
         val secondAnchorBeforeUndo = compose.onNodeWithText("Today 2")
             .assertIsDisplayed().getUnclippedBoundsInRoot().top.value
@@ -193,7 +200,7 @@ class InboxUndoJourneyTest {
             compose.onAllNodesWithTag("entry-1").fetchSemanticsNodes().isNotEmpty()
         }
 
-        compose.onNodeWithText("Lifecycle").performTouchInput { swipeLeft() }
+        swipeArticle("Lifecycle")
         compose.waitUntil(5_000) { isRead(1) }
         compose.runOnIdle { hostVisible = false }
         compose.onNodeWithTag("host-absent").assertIsDisplayed()
@@ -447,7 +454,7 @@ class InboxUndoJourneyTest {
         compose.onNodeWithText("Jumped to top").assertDoesNotExist()
         compose.onNodeWithText("Go back").assertIsDisplayed()
 
-        compose.onNodeWithText("Entry 30").performTouchInput { swipeLeft() }
+        swipeArticle("Entry 30")
 
         waitForUndoSnackbar()
         compose.onNodeWithText("Undo").assertIsDisplayed()
@@ -460,7 +467,7 @@ class InboxUndoJourneyTest {
         seed(*(1L..30L).map { entry(it, "Entry $it", it) }.toTypedArray())
         showInbox()
         compose.onNodeWithTag("entry-list").performScrollToIndex(15)
-        compose.onNodeWithText("Entry 15").performTouchInput { swipeLeft() }
+        swipeArticle("Entry 15")
         waitForUndoSnackbar()
         compose.onNodeWithText("Undo").assertIsDisplayed()
 
@@ -525,7 +532,7 @@ class InboxUndoJourneyTest {
         compose.onNodeWithTag("entry-list").performTouchInput { swipeDown(startY = centerY, endY = centerY + 100f) }
         compose.onNodeWithContentDescription("Scroll to top").assertIsDisplayed()
 
-        compose.onNodeWithText("Entry 15").performTouchInput { swipeLeft() }
+        swipeArticle("Entry 15")
 
         waitForUndoSnackbar()
         compose.onNodeWithText("Undo").assertIsDisplayed()
