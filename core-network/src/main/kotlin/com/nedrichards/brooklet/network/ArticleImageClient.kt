@@ -5,7 +5,10 @@ import java.io.IOException
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.UnknownHostException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Dns
@@ -20,8 +23,12 @@ import kotlin.coroutines.resumeWithException
 class ArticleImageClient(
     private val http: OkHttpClient = untrustedImageHttpClient(),
 ) {
-    suspend fun load(url: String): ByteArray = suspendCancellableCoroutine { continuation ->
-        val request = Request.Builder().url(safeImageUrl(url)).get().build()
+    suspend fun load(url: String): ByteArray = withContext(Dispatchers.IO) {
+        download(safeImageUrl(url))
+    }
+
+    private suspend fun download(url: HttpUrl): ByteArray = suspendCancellableCoroutine { continuation ->
+        val request = Request.Builder().url(url).get().build()
         val call = http.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
@@ -94,8 +101,9 @@ internal fun safeImageUrl(value: String): HttpUrl = MinifluxClient.requireHttps(
 
 private object PublicInternetDns : Dns {
     override fun lookup(hostname: String): List<InetAddress> = Dns.SYSTEM.lookup(hostname).also { addresses ->
-        require(addresses.isNotEmpty() && addresses.none(InetAddress::isPrivateOrLocal)) {
-            "Article images cannot use local network addresses"
+        // OkHttp delivers DNS failures via onFailure only for IOExceptions.
+        if (addresses.isEmpty() || addresses.any(InetAddress::isPrivateOrLocal)) {
+            throw UnknownHostException("Article images cannot use local network addresses")
         }
     }
 }
@@ -104,16 +112,24 @@ private fun looksLikeIpLiteral(host: String): Boolean = host.contains(':') || ho
 
 private fun InetAddress.isPrivateOrLocal(): Boolean = when (this) {
     is Inet4Address -> {
-        val bytes = address.map(Byte::toInt).map { it and 0xff }
+        val bytes = address
+        val first = bytes[0].toInt() and 0xff
+        val second = bytes[1].toInt() and 0xff
         isAnyLocalAddress || isLoopbackAddress || isLinkLocalAddress || isSiteLocalAddress || isMulticastAddress ||
-            (bytes[0] == 100 && bytes[1] in 64..127) || // Carrier-grade NAT
-            (bytes[0] == 192 && bytes[1] == 0 && bytes[2] == 0) || // IETF protocol assignments
-            (bytes[0] >= 224)
+            (first == 100 && second in 64..127) || // Carrier-grade NAT
+            (first == 192 && second == 0 && bytes[2].toInt() == 0) || // IETF protocol assignments
+            first == 0 || first >= 224
     }
     is Inet6Address -> {
-        val first = address[0].toInt() and 0xff
-        isAnyLocalAddress || isLoopbackAddress || isLinkLocalAddress || isSiteLocalAddress || isMulticastAddress ||
-            (first and 0xfe) == 0xfc // Unique local addresses fc00::/7
+        val bytes = address
+        val first = bytes[0].toInt() and 0xff
+        // The well-known DNS64 prefix embeds an IPv4 destination.
+        if (first == 0 && bytes[1] == 0x64.toByte() && bytes[2] == 0xff.toByte() && bytes[3] == 0x9b.toByte() &&
+            (4..11).all { bytes[it].toInt() == 0 }) {
+            InetAddress.getByAddress(bytes.copyOfRange(12, 16)).isPrivateOrLocal()
+        } else
+            isIPv4CompatibleAddress || isAnyLocalAddress || isLoopbackAddress || isLinkLocalAddress ||
+            isSiteLocalAddress || isMulticastAddress || (first and 0xfe) == 0xfc // Unique local addresses fc00::/7
     }
     else -> isAnyLocalAddress || isLoopbackAddress || isLinkLocalAddress || isSiteLocalAddress || isMulticastAddress
 }

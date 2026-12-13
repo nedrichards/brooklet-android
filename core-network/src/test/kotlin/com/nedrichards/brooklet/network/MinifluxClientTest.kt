@@ -1,6 +1,10 @@
 package com.nedrichards.brooklet.network
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.CoroutineStart
+import java.util.concurrent.TimeUnit
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
@@ -125,4 +129,33 @@ class MinifluxClientTest {
     }
 
     private fun client() = MinifluxClient(server.url("/").toString(), "secret", allowInsecureForTests = true)
+
+    @Test fun directBookmarkEndpointRequiresPlainHttpsAddress() {
+        assertEquals(true, isValidKarakeepEndpoint("https://host.example/api/bookmarks"))
+        listOf("", "http://host.example", "https://user@host.example", "https://host.example/?key=secret",
+            "https://host.example/#part").forEach { assertEquals(false, isValidKarakeepEndpoint(it)) }
+    }
+
+    @Test fun cancellingASyncCancelsItsHttpCall() = runBlocking {
+        val cancelled = java.util.concurrent.CountDownLatch(1)
+        val http = authenticatedHttpClient().newBuilder().eventListener(object : okhttp3.EventListener() {
+            override fun canceled(call: okhttp3.Call) = cancelled.countDown()
+        }).build()
+        server.enqueue(MockResponse().setBody("[]").setBodyDelay(3, TimeUnit.SECONDS))
+        val client = MinifluxClient(server.url("/").toString(), "secret", http, allowInsecureForTests = true)
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { client.categories() }
+        assertTrue(server.takeRequest(2, TimeUnit.SECONDS) != null)
+        job.cancelAndJoin()
+        assertTrue(cancelled.await(1, TimeUnit.SECONDS))
+    }
+
+    @Test fun diagnosticsNeverIncludeResponseOrCredentialDetails() {
+        val detail = "private-token-and-response"
+        for (error in listOf(java.io.IOException(detail), IllegalArgumentException(detail),
+            kotlinx.serialization.SerializationException(detail), IllegalStateException(detail),
+            ApiException(401, detail, com.nedrichards.brooklet.model.FailureKind.AUTHENTICATION))) {
+            assertFalse(serviceError(error).contains(detail))
+        }
+        assertTrue(runCatching { MinifluxClient("https://example.com/?key=secret", "test") }.isFailure)
+    }
 }

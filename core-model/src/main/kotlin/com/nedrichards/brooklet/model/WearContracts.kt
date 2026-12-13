@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+const val WEAR_REQUEST_LIFETIME_MS = 2 * 60 * 1000L
 const val WEAR_PROVISIONING_PATH = "/brooklet/provision/v1"
 const val WEAR_PROVISIONING_REQUEST_PATH = "/brooklet/provision/request/v1"
 const val WEAR_PROVISIONING_ACK_PATH = "/brooklet/provision/ack/v1"
@@ -71,7 +72,7 @@ fun decideWearAccountGeneration(
 fun WearProvisioningV1.validateFor(
     request: WearProvisioningRequestV1,
     nowEpochMillis: Long,
-    lifetimeMillis: Long = 2 * 60 * 1000L,
+    lifetimeMillis: Long = WEAR_REQUEST_LIFETIME_MS,
 ) {
     require(nonce == request.nonce) { "Provisioning nonce does not match the request" }
     require(request.nonce.length >= 16) { "Provisioning nonce is too short" }

@@ -34,6 +34,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -124,7 +127,7 @@ fun LibraryScreen(
                         indexOf = { id -> categoryFeeds.indexOfFirst { it.id == id }.coerceAtLeast(0) },
                         modifier = Modifier.fillMaxSize(), state = categoryListState,
                     ) {
-                        items(categoryFeeds, key = { it.id }) { feed ->
+                        items(categoryFeeds, key = { it.id }, contentType = { "feed" }) { feed ->
                             Column(Modifier.animateItem()) {
                                 LibraryNavRow(feed.id, Icons.Rounded.RssFeed, feed.title, "${feedEntryCounts[feed.id] ?: 0} cached") { feedId = feed.id }
                             }
@@ -173,12 +176,12 @@ private fun LibraryRoot(
         indexOf = { id -> val index = ids.indexOf(id); if (index < 3) index + 1 else index + 2 },
         modifier = Modifier.fillMaxSize(), state = listState,
     ) {
-        item { LibraryLabel("Browse") }
+        item(key = "browse", contentType = "label") { LibraryLabel("Browse") }
         item(key = Long.MIN_VALUE) { LibraryNavRow(Long.MIN_VALUE, Icons.AutoMirrored.Rounded.LibraryBooks, "All articles", "$entryCount cached") { onScope(EntryScope.ALL) } }
         item(key = Long.MIN_VALUE + 1) { LibraryNavRow(Long.MIN_VALUE + 1, Icons.Rounded.MarkEmailUnread, "Unread", "$unreadCount articles") { onScope(EntryScope.UNREAD) } }
         item(key = Long.MIN_VALUE + 2) { LibraryNavRow(Long.MIN_VALUE + 2, Icons.Rounded.MarkEmailRead, "Read", "${entryCount - unreadCount} articles") { onScope(EntryScope.READ) } }
-        item { LibraryLabel("Categories") }
-        items(categories, key = { it.id }) { category ->
+        item(key = "categories", contentType = "label") { LibraryLabel("Categories") }
+        items(categories, key = { it.id }, contentType = { "category" }) { category ->
             Column(Modifier.animateItem()) {
                 val categoryFeedCount = feedsByCategory[category.id]?.size ?: 0
                 LibraryNavRow(
@@ -196,7 +199,7 @@ private fun LibraryLabel(text: String) = Text(
     text,
     style = MaterialTheme.typography.titleMedium,
     color = MaterialTheme.colorScheme.primary,
-    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 6.dp),
+    modifier = Modifier.semantics { heading() }.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 6.dp),
 )
 
 @Composable
@@ -221,7 +224,7 @@ private fun LibraryBreadcrumb(title: String, onBack: () -> Unit) = Row(
     verticalAlignment = Alignment.CenterVertically,
 ) {
     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-    Text(title, style = MaterialTheme.typography.titleLarge)
+    Text(title, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -229,8 +232,8 @@ private fun EntryResults(entries: List<Entry>, emptyText: String, listState: Laz
     if (entries.isEmpty()) {
         Text(emptyText, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp))
     } else {
-        KeyboardArticleList(entries, onOpen, Modifier.fillMaxSize().testTag("entry-list"), state = listState) {
-            articleItems(entries) { entry ->
+        KeyboardArticleList(entries, onOpen, Modifier.fillMaxSize().testTag("entry-list"), state = listState) { sections ->
+            articleItems(sections) { entry ->
                 Column(Modifier.animateItem()) {
                     InputHeadlineRow(
                         entry = entry,

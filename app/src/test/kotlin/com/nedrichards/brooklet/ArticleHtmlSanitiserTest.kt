@@ -80,4 +80,11 @@ class ArticleHtmlSanitiserTest {
             sanitiseInlineArticleHtml("<sup style='color:red'>2</sup><sub>n</sub><del>old</del><s>gone</s>"),
         )
     }
+
+    @Test fun parsesActualHrefAndEscapesItOnce() {
+        val html = """<a title="href='https://wrong.example'" href="/a?x=1&amp;y=2">A</a>"""
+        assertEquals("""<a href="https://example.com/a?x=1&amp;y=2">A</a>""",
+            sanitiseInlineArticleHtml(html, "https://example.com/index"))
+        assertEquals("<a>B</a>", sanitiseInlineArticleHtml("""<a href="https://user@example.com/">B</a>"""))
+    }
 }

@@ -85,11 +85,13 @@ class ArticleSearchDaoTest {
         dao.upsertEntries(listOf(entry(1, "<p>Old text</p>"), entry(2, "<p>Still here</p>")))
         database.openHelper.writableDatabase.execSQL("UPDATE entries SET searchVersion = 0, searchBody = ''")
         database.openHelper.writableDatabase.execSQL("UPDATE feeds SET searchVersion = 0, searchTitle = ''")
+        assertTrue(dao.needsSearchPreparation(1))
         val old = dao.entriesNeedingSearchText(1).first { it.id == 1L }
         dao.mergeRemoteEntries(1, listOf(old.copy(html = "<p>New text</p>")))
         assertEquals(0, dao.updateSearchTextIfUnchanged(1, old.id, old.html, old.title, old.author,
             "stale", "", "stale"))
         dao.prepareSearchText(1)
+        assertFalse(dao.needsSearchPreparation(1))
         assertTrue(dao.entriesNeedingSearchText(1).isEmpty())
         assertTrue(dao.feedsNeedingSearchText(1).isEmpty())
         assertEquals(listOf(2L), ids("still here"))

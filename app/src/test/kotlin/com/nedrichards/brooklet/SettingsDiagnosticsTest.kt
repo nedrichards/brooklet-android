@@ -40,4 +40,16 @@ class SettingsDiagnosticsTest {
             ),
         )
     }
+
+    @Test fun savedKeyIsBoundToTheExactEndpoint() {
+        val url = "https://bookmarks.example/api/bookmarks"
+        val config = com.nedrichards.brooklet.database.KarakeepConfigEntity(
+            1, "DIRECT", true, url, byteArrayOf(1), byteArrayOf(2),
+        )
+        assertEquals(true, config.canReuseKey(" $url "))
+        assertEquals(false, config.canReuseKey("https://other.example/api/bookmarks"))
+        assertEquals(false, config.canReuseKey("$url/other"))
+        assertEquals(false, config.copy(directKeyIv = null).canReuseKey(url))
+        assertEquals(false, null.canReuseKey(url))
+    }
 }

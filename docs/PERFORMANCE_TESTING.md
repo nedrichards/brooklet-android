@@ -77,8 +77,7 @@ regression signals; physical-phone search latency requires device measurements.
 Run the database regression, including a 20,000-article fixture, with:
 
 ```sh
-./gradlew :core-database:connectedDebugAndroidTest \
-  -Pandroid.testInstrumentationRunnerArguments.class=com.nedrichards.brooklet.database.BrookletDaoTest
+./gradlew :core-database:connectedDebugAndroidTest
 ```
 
 Reader position tests cover settled-scroll checkpoints, immediate saves when

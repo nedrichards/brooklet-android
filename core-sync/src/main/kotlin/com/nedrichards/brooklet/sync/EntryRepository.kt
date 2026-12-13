@@ -35,6 +35,8 @@ class EntryRepository(
 
     private val parsedDocuments = ParsedDocumentCache(maxEntries = 3)
 
+    fun clearReaderCache() = parsedDocuments.clear()
+
     fun searchFeeds(accountId: Long, scope: String): Flow<List<Feed>> =
         dao.observeSearchFeeds(accountId, scope).map { values ->
             values.map { Feed(it.id, it.categoryId, it.title, it.siteUrl, it.feedUrl) }
@@ -45,13 +47,15 @@ class EntryRepository(
         if (ArticleSearchText.normalize(query).isBlank()) {
             emit(ArticleSearchState())
         } else {
-            if (dao.entriesNeedingSearchText(accountId).isNotEmpty() || dao.feedsNeedingSearchText(accountId).isNotEmpty()) {
+            if (dao.needsSearchPreparation(accountId)) {
                 emit(ArticleSearchState(preparing = true))
                 prepareSearch(accountId)
             }
             emitAll(dao.observeSearchEntries(accountId, ArticleSearchText.pattern(query), scope, read, savedOnly, feedId)
+                .distinctUntilChanged()
                 .map { rows -> ArticleSearchState(
                     entries = rows.take(SEARCH_RESULT_LIMIT).map { map(it, includeBlocks = false) },
+                    hasMore = rows.size > SEARCH_RESULT_LIMIT,
                 ) })
         }
     }.catch { emit(ArticleSearchState(failed = true)) }.flowOn(Dispatchers.Default)
@@ -100,17 +104,20 @@ class EntryRepository(
     suspend fun savePosition(accountId: Long, entryId: Long, block: Int, offset: Int) =
         dao.upsertPosition(ReaderPositionEntity(accountId, entryId, block, offset, clock()))
 
-    suspend fun sendToKarakeep(entry: Entry, route: KarakeepRoute) {
+    suspend fun sendToKarakeep(entry: Entry): Boolean {
+        val url = com.nedrichards.brooklet.model.webUrl(entry.url) ?: return false
+        val route = dao.karakeepConfig(entry.accountId)?.preferredRoute ?: KarakeepRoute.MINIFLUX.name
         dao.queueKarakeep(PendingKarakeepEntity(
             accountId = entry.accountId,
             entryId = entry.id,
-            canonicalUrl = canonicalUrl(entry.url),
+            canonicalUrl = canonicalUrl(url),
             title = entry.title,
-            route = route.name,
+            route = route,
             state = "QUEUED",
             createdAt = clock(),
         ))
         scheduler.enqueueActionDelivery()
+        return true
     }
 
     suspend fun supportsPublicSharing(accountId: Long): Boolean =
@@ -131,8 +138,10 @@ class EntryRepository(
     private suspend fun minifluxClient(accountId: Long): MinifluxClient {
         val account = requireNotNull(dao.account()) { "No Miniflux account is configured" }
         require(account.id == accountId) { "The configured account has changed" }
-        val token = TokenCipher().decrypt(TokenCipher.Encrypted(account.tokenCiphertext, account.tokenIv))
-        return MinifluxClient(account.serverUrl, token)
+        return kotlinx.coroutines.withContext(Dispatchers.IO) {
+            val token = TokenCipher().decrypt(TokenCipher.Encrypted(account.tokenCiphertext, account.tokenIv))
+            MinifluxClient(account.serverUrl, token)
+        }
     }
 
     private fun map(row: EntryRow, includeBlocks: Boolean) = Entry(
@@ -163,6 +172,9 @@ class EntryRepository(
         }
 
         @Synchronized
+        fun clear() = values.clear()
+
+        @Synchronized
         fun getOrParse(entryId: Long, html: String): List<com.nedrichards.brooklet.model.DocumentBlock> {
             values[entryId]?.takeIf { it.html == html }?.let { return it.blocks }
             return HtmlDocumentParser.parse(html).also { values[entryId] = Cached(html, it) }
@@ -176,4 +188,5 @@ data class ArticleSearchState(
     val entries: List<Entry> = emptyList(),
     val preparing: Boolean = false,
     val failed: Boolean = false,
+    val hasMore: Boolean = false,
 )

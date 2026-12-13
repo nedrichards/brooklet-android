@@ -10,6 +10,7 @@ import com.google.android.gms.wearable.WearableListenerService
 import com.nedrichards.brooklet.model.FailureKind
 import com.nedrichards.brooklet.model.WEAR_PROVISIONING_ACK_PATH
 import com.nedrichards.brooklet.model.WEAR_PROVISIONING_PATH
+import com.nedrichards.brooklet.model.WEAR_REQUEST_LIFETIME_MS
 import com.nedrichards.brooklet.model.WEAR_PROVISIONING_REQUEST_PATH
 import com.nedrichards.brooklet.model.WearProvisioningAcknowledgementV1
 import com.nedrichards.brooklet.model.WearProvisioningFailure
@@ -27,6 +28,8 @@ import java.util.Base64
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,11 +76,22 @@ class WatchProvisioningManager(private val context: Context) {
     }
 
     suspend fun beginSetup() {
-        if (shouldUseEmbeddedDevelopmentCredentials(BuildConfig.DEBUG, BuildConfig.DEV_MINIFLUX_URL, BuildConfig.DEV_MINIFLUX_TOKEN)) {
-            provisionDevelopmentAccount()
-        } else {
-            requestSetup()
+        _state.value = WatchSetupState(requesting = true)
+        withContext(Dispatchers.IO) {
+            provisioningMutex.withLock {
+                preferences.edit { clear() }
+                if (shouldUseEmbeddedDevelopmentCredentials(BuildConfig.DEBUG, BuildConfig.DEV_MINIFLUX_URL, BuildConfig.DEV_MINIFLUX_TOKEN)) {
+                    provisionDevelopmentAccount()
+                } else {
+                    requestSetup()
+                }
+            }
         }
+    }
+
+    internal suspend fun disconnect(deleteData: suspend () -> Unit) = provisioningMutex.withLock {
+        preferences.edit { clear() }
+        deleteData()
     }
 
     private suspend fun provisionDevelopmentAccount() {
@@ -99,7 +113,7 @@ class WatchProvisioningManager(private val context: Context) {
         }
     }
 
-    suspend fun requestSetup() {
+    private suspend fun requestSetup() {
         _state.value = WatchSetupState(requesting = true, status = "Connecting to your phone")
         val capableNodes = runCatching {
             Wearable.getCapabilityClient(context)
@@ -117,7 +131,7 @@ class WatchProvisioningManager(private val context: Context) {
             _state.value = WatchSetupState(
                 phoneAvailable = false,
                 retryAvailable = true,
-                status = "Your phone is not reachable yet. Keep both devices awake and connected.",
+                status = "Can’t reach your phone. Keep both devices awake and nearby.",
             )
             return
         }
@@ -132,16 +146,28 @@ class WatchProvisioningManager(private val context: Context) {
             return
         }
         val request = WearProvisioningRequestV1(newNonce(), localNode.id, System.currentTimeMillis())
-        preferences.edit { putString("request", json.encodeToString(request)) }
-        val bytes = json.encodeToString(request).encodeToByteArray()
+        val encoded = json.encodeToString(request)
+        preferences.edit { putString("request", encoded) }
+        scope.launch {
+            delay(WEAR_REQUEST_LIFETIME_MS + 1)
+            provisioningMutex.withLock {
+                // A retry or a successful approval supersedes this timer.
+                if (preferences.getString("request", null) == encoded) {
+                    preferences.edit { clear() }
+                    _state.value = WatchSetupState(retryAvailable = true, status = "Phone approval expired. Try again.")
+                }
+            }
+        }
+        val bytes = encoded.encodeToByteArray()
         val delivered = nodes.count { node ->
             runCatching {
                 Wearable.getMessageClient(context).sendMessage(node.id, WEAR_PROVISIONING_REQUEST_PATH, bytes).awaitResult()
             }.isSuccess
         }
         _state.value = if (delivered > 0) {
-            WatchSetupState(phoneAvailable = true, status = "Open Brooklet settings on your phone to approve this watch")
+            WatchSetupState(phoneAvailable = true, status = "Open Brooklet settings on your phone to approve this watch.")
         } else {
+            preferences.edit { clear() }
             WatchSetupState(
                 phoneAvailable = false,
                 retryAvailable = true,
@@ -157,7 +183,7 @@ class WatchProvisioningManager(private val context: Context) {
         }
         val request = preferences.getString("request", null)
             ?.let { runCatching { json.decodeFromString<WearProvisioningRequestV1>(it) }.getOrNull() }
-        if (request == null) {
+        if (request == null || payload.nonce != request.nonce) {
             acknowledge(sourceNodeId, WearProvisioningAcknowledgementV1(payload.nonce, payload.accountGeneration, false, WearProvisioningFailure.NONCE_MISMATCH))
             return@withLock
         }
@@ -173,7 +199,6 @@ class WatchProvisioningManager(private val context: Context) {
             _state.value = WatchSetupState(phoneAvailable = true, status = "Connected")
         } catch (error: Throwable) {
             val failure = when {
-                error is IllegalArgumentException && error.message.orEmpty().contains("nonce", true) -> WearProvisioningFailure.NONCE_MISMATCH
                 error is IllegalArgumentException && error.message.orEmpty().contains("expired", true) -> WearProvisioningFailure.EXPIRED
                 error is ApiException && error.kind == FailureKind.AUTHENTICATION -> WearProvisioningFailure.AUTHENTICATION
                 error is ApiException && error.kind == FailureKind.UNSUPPORTED_SERVER -> WearProvisioningFailure.UNSUPPORTED_SERVER

@@ -2,6 +2,7 @@ package com.nedrichards.brooklet.wear
 
 import androidx.work.ExistingWorkPolicy
 import com.nedrichards.brooklet.wear.data.WearEntrySummary
+import com.nedrichards.brooklet.wear.data.WearSyncStateEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -82,4 +83,15 @@ class WearProvisioningTest {
         starred = false,
         hasBody = true,
     )
+
+    @Test fun foregroundPullWaitsForStalenessAndRespectsReconnect() {
+        val last = 100L
+        val fresh = WearSyncStateEntity(1, 0, null, true, "COMPLETE", last, null, last)
+        val cutoff = last + 30 * 60 * 1000
+        assertTrue(needsForegroundPull(null, cutoff))
+        assertTrue(needsForegroundPull(fresh.copy(lastSuccessfulSyncAt = null), cutoff))
+        assertFalse(needsForegroundPull(fresh, cutoff))
+        assertTrue(needsForegroundPull(fresh, cutoff + 1))
+        assertFalse(needsForegroundPull(fresh.copy(phase = "RECONNECT_REQUIRED"), cutoff + 1))
+    }
 }

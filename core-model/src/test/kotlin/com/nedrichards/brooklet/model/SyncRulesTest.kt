@@ -16,4 +16,18 @@ class SyncRulesTest {
         assertEquals(false, RetentionCandidate(true, false, true, false, 1).canPrune(10))
         assertEquals(true, RetentionCandidate(true, false, false, false, 1).canPrune(10))
     }
+
+    @Test fun webLinksRequireAHostAndNoEmbeddedCredentials() {
+        listOf("file:///tmp", "content://docs/1", "intent://action", "https:opaque", "https:///path",
+            "http://user:pass@example.com", "https://example.com:99999", "bad url", "").forEach {
+            assertEquals(null, webUrl(it))
+        }
+        assertEquals("https://example.com/other", webUrl("../other", "https://example.com/news/a"))
+        assertEquals("http://example.com", webUrl("HTTP://example.com"))
+    }
+
+    @Test fun bookmarkKeysPreserveEncodedSeparators() {
+        val url = "https://example.com/a%2Fb?key=x%26y"
+        assertEquals(url, canonicalUrl("$url#anchor"))
+    }
 }

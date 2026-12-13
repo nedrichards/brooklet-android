@@ -3,8 +3,12 @@ package com.nedrichards.brooklet.network
 import com.nedrichards.brooklet.model.FailureKind
 import com.nedrichards.brooklet.model.MinifluxEntryQuery
 import com.nedrichards.brooklet.model.RetryClassifier
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
+import java.io.IOException
+import kotlin.coroutines.resumeWithException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
@@ -16,6 +20,24 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 class ApiException(val code: Int, message: String, val kind: FailureKind) : Exception(message)
+/** Exceptions from HTTP, JSON and crypto may contain request or response data. */
+fun serviceError(error: Throwable): String = when (error) {
+    is ApiException -> when {
+        error.kind == FailureKind.AUTHENTICATION -> "Access denied. Check your API credentials."
+        error.kind == FailureKind.UNSUPPORTED_SERVER -> "Miniflux 2.3.2 or later is required."
+        error.code in 300..399 -> "The service redirected the request. Check the HTTPS address."
+        else -> "The service returned HTTP ${error.code}."
+    }
+    is javax.net.ssl.SSLException -> "Could not verify the secure connection."
+    is java.net.SocketTimeoutException -> "The service took too long to respond."
+    is IOException -> "Could not reach the service. Check your connection."
+    is kotlinx.serialization.SerializationException, is java.time.format.DateTimeParseException ->
+        "The service returned an unexpected response."
+    is java.security.GeneralSecurityException -> "Could not access the saved credentials."
+    is IllegalArgumentException -> "Check the HTTPS address and API credentials."
+    else -> "Could not complete the request. Try again."
+}
+
 data class ServerIdentity(val user: UserDto, val version: VersionDto)
 
 class MinifluxClient(
@@ -27,11 +49,17 @@ class MinifluxClient(
 ) {
     private val base = if (allowInsecureForTests) serverUrl.trim().trimEnd('/').toHttpUrl() else requireHttps(serverUrl)
 
+    init {
+        require(allowInsecureForTests || base.query == null && base.fragment == null) {
+            "Miniflux URL must not include a query or fragment"
+        }
+    }
+
     suspend fun validate(): ServerIdentity {
         val user = get<UserDto>("v1/me")
         val version = version()
         if (semanticParts(version.version) < semanticParts("2.3.2")) {
-            throw ApiException(0, "Miniflux ${version.version} is unsupported; Brooklet requires 2.3.2 or newer", FailureKind.UNSUPPORTED_SERVER)
+            throw ApiException(0, "Brooklet requires Miniflux 2.3.2 or newer", FailureKind.UNSUPPORTED_SERVER)
         }
         return ServerIdentity(user, version)
     }
@@ -92,12 +120,12 @@ class MinifluxClient(
     private suspend inline fun <reified T> postEmpty(path: String): T = request(Request.Builder().url(url(path)).post(ByteArray(0).toRequestBody()).authenticated().build())
 
     @OptIn(ExperimentalSerializationApi::class)
-    private suspend inline fun <reified T> request(request: Request): T = withContext(Dispatchers.IO) {
-        http.newCall(request).execute().use { response ->
+    private suspend inline fun <reified T> request(request: Request): T =
+        http.newCall(request).consume { response ->
             if (!response.isSuccessful) throw ApiException(response.code, "Miniflux request failed (${response.code})", RetryClassifier.classify(response.code))
             if (T::class == Unit::class) Unit as T else response.body.byteStream().use { json.decodeFromStream<T>(it) }
         }
-    }
+
     private fun Request.Builder.authenticated() = header("X-Auth-Token", token).header("Accept", "application/json")
     private fun url(path: String) = base.newBuilder().addPathSegments(path.substringBefore('?')).apply {
         path.substringAfter('?', "").split('&').filter { it.contains('=') }.forEach { pair ->
@@ -116,6 +144,11 @@ class MinifluxClient(
     }
 }
 
+fun isValidKarakeepEndpoint(value: String): Boolean = runCatching {
+    val url = MinifluxClient.requireHttps(value)
+    url.fragment == null && url.query == null
+}.getOrDefault(false)
+
 class KarakeepClient(
     endpoint: String,
     private val apiKey: String,
@@ -123,15 +156,26 @@ class KarakeepClient(
     private val json: Json = Json { ignoreUnknownKeys = true },
 ) {
     private val url = MinifluxClient.requireHttps(endpoint)
-    suspend fun save(urlToSave: String, title: String) = withContext(Dispatchers.IO) {
+    suspend fun save(urlToSave: String, title: String) {
         val request = Request.Builder().url(url)
             .header("Authorization", "Bearer $apiKey")
             .post(json.encodeToString(KarakeepBookmarkRequest(url = urlToSave, title = title)).toRequestBody("application/json".toMediaType()))
             .build()
-        http.newCall(request).execute().use { response ->
+        http.newCall(request).consume { response ->
             if (!response.isSuccessful && response.code != 409) throw ApiException(response.code, "Karakeep request failed (${response.code})", RetryClassifier.classify(response.code))
         }
     }
+}
+
+/** Keep cancellation connected until the response body has finished streaming. */
+private suspend fun <T> Call.consume(read: (Response) -> T): T = suspendCancellableCoroutine { continuation ->
+    continuation.invokeOnCancellation { cancel() }
+    enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
+        override fun onResponse(call: Call, response: Response) {
+            continuation.resumeWith(runCatching { response.use(read) })
+        }
+    })
 }
 
 /**

@@ -9,6 +9,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.await
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -186,6 +187,11 @@ class WorkManagerSyncScheduler(context: Context) : SyncScheduler {
     override fun cancelAll() {
         workManager.cancelAllWorkByTag(SYNC_WORK)
         workManager.cancelAllWorkByTag(SYNC_CONTROL_WORK)
+    }
+
+    suspend fun cancelAllAndAwait() {
+        workManager.cancelAllWorkByTag(SYNC_CONTROL_WORK).await()
+        workManager.cancelAllWorkByTag(SYNC_WORK).await()
     }
 
     override fun ensurePeriodic() {

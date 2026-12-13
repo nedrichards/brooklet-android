@@ -1,6 +1,10 @@
 package com.nedrichards.brooklet
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -180,4 +184,20 @@ class InboxReaderJourneyTest {
         starred = false,
         readingMinutes = 1,
     )
+
+    @Test fun subscriptionConfirmationKeepsTheFullUrlAndCancelActionReachable() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as BrookletApplication
+        val url = "https://example.com/" + "section/".repeat(40) + "feed"
+        var dismissed = false
+        compose.setContent {
+            BrookletTheme(dynamicColor = false) {
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.height(230.dp)) {
+                    SubscribeScreen(app, 1, url) { dismissed = true }
+                }
+            }
+        }
+        compose.onNodeWithText(url).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Not now").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(true, dismissed) }
+    }
 }

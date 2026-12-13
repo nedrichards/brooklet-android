@@ -129,11 +129,8 @@ jobs:
           arch: x86_64
           profile: pixel_7_pro
           disable-animations: true
-          # Native sendKeySync delivery intermittently times out on the hosted
-          # API 36 emulator (runs 37671329521 and 37144297922). Keep this test
-          # runnable locally, but exclude it from hosted journeys.
           script: |
-            ./gradlew --no-daemon :app-phone:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notClass=com.nedrichards.brooklet.KeyboardJourneyTest#heldReadKeyDoesNotDismissMoreThanOneArticle
+            ./gradlew --no-daemon :app-phone:connectedDebugAndroidTest
       - name: Summarize Android journey results
         if: always()
         run: |

@@ -251,4 +251,37 @@ class InboxRefreshLayoutTest {
         val file = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, name)
         file.outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
     }
+
+    @Test fun onlyTheLauncherAcceptsExternalActivityStarts() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        fun exported(type: Class<*>) = context.packageManager.getActivityInfo(
+            android.content.ComponentName(context, type), android.content.pm.PackageManager.ComponentInfoFlags.of(0),
+        ).exported
+        assertTrue(exported(MainActivity::class.java))
+        assertTrue(!exported(TileReaderActivity::class.java))
+    }
+
+    @Test fun aMissingTileArticleOffersAWayBack() {
+        var back = false
+        compose.setContent {
+            MaterialTheme { AppScaffold { UnavailableArticle { back = true } } }
+        }
+        compose.onNodeWithText("This article is no longer available").assertIsDisplayed()
+        compose.onNodeWithText("Back").performClick()
+        compose.runOnIdle { assertTrue(back) }
+    }
+
+    @Test fun retryIsVisibleOnTheRoundSetupScreen() {
+        var retries = 0
+        val state = WatchSetupState(retryAvailable = true, status = "Can’t reach your phone. Keep both devices awake and nearby.")
+        compose.setContent {
+            MaterialTheme {
+                AppScaffold {
+                    SetupContent(state, reconnect = false, directDevelopmentSetup = false) { retries++ }
+                }
+            }
+        }
+        compose.onNodeWithText("Try again").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, retries) }
+    }
 }

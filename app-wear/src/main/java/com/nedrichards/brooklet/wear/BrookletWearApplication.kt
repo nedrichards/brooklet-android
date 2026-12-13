@@ -5,8 +5,10 @@ import com.nedrichards.brooklet.wear.data.WearDatabase
 import com.nedrichards.brooklet.wear.data.WearTokenCipher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class BrookletWearApplication : Application() {
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -22,13 +24,15 @@ class BrookletWearApplication : Application() {
         }
     }
 
-    suspend fun disconnectAndDeleteWatchData() {
-        scheduler.cancelAllAndAwait()
-        WearSyncCoordinator.exclusive {
-            database.dao().disconnectAndDeleteAll()
-            WearTokenCipher().deleteKey()
+    suspend fun disconnectAndDeleteWatchData() = withContext(NonCancellable + Dispatchers.IO) {
+        provisioning.disconnect {
+            scheduler.cancelAllAndAwait()
+            WearSyncCoordinator.exclusive {
+                database.dao().disconnectAndDeleteAll()
+                WearTokenCipher().deleteKey()
+            }
+            scheduler.requestTileUpdate()
         }
-        scheduler.requestTileUpdate()
     }
 
     fun saveReaderPosition(entryId: Long, anchorItemIndex: Int, anchorItemScrollOffset: Int) {

@@ -26,6 +26,10 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.material3.TextButton
+import kotlinx.coroutines.flow.onStart
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -42,7 +46,6 @@ import kotlinx.coroutines.delay
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.CircularProgressIndicator
 import com.nedrichards.brooklet.sync.EntryRepository
-import com.nedrichards.brooklet.sync.ArticleSearchState
 
 internal enum class SearchReadFilter { ANY, UNREAD, READ }
 
@@ -62,24 +65,26 @@ internal fun ArticleSearchScreen(
     var savedOnly by rememberSaveable { mutableStateOf(false) }
     var feedId by rememberSaveable { mutableStateOf<Long?>(null) }
     var feedMenuOpen by remember { mutableStateOf(false) }
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val listState = key(query, readFilter, savedOnly, feedId) {
+        androidx.compose.foundation.lazy.rememberLazyListState()
+    }
     val focusRequester = remember { FocusRequester() }
     val feedsFlow = remember(accountId, scope, repository) { repository.searchFeeds(accountId, scope) }
     val availableFeeds by feedsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
-    var debouncedQuery by remember { mutableStateOf("") }
-    LaunchedEffect(query) {
-        if (query.isNotBlank()) delay(SEARCH_DEBOUNCE_MS)
-        debouncedQuery = query
+    var attempt by remember { mutableIntStateOf(0) }
+    // Cancel stale work immediately. Each query owns its loading state so stale
+    // results cannot be opened while the next search is waiting for Room.
+    val state = key(accountId, scope, repository, query, readFilter, savedOnly, feedId, attempt) {
+        val search = remember {
+            repository.search(accountId, query, scope, when (readFilter) {
+                SearchReadFilter.ANY -> null
+                SearchReadFilter.UNREAD -> false
+                SearchReadFilter.READ -> true
+            }, savedOnly, feedId).onStart { delay(SEARCH_DEBOUNCE_MS) }
+        }
+        search.collectAsStateWithLifecycle(initialValue = null).value
     }
-    val searchFlow = remember(accountId, scope, repository, debouncedQuery, readFilter, savedOnly, feedId) {
-        repository.search(accountId, debouncedQuery, scope, when (readFilter) {
-            SearchReadFilter.ANY -> null
-            SearchReadFilter.UNREAD -> false
-            SearchReadFilter.READ -> true
-        }, savedOnly, feedId)
-    }
-    val state by searchFlow.collectAsStateWithLifecycle(initialValue = ArticleSearchState())
-    val results = if (query.isBlank()) emptyList() else state.entries
+    val results = state?.entries.orEmpty()
 
     LaunchedEffect(Unit) { if (query.isBlank()) focusRequester.requestFocus() }
 
@@ -192,15 +197,28 @@ internal fun ArticleSearchScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(24.dp),
                 )
-            } else if (state.failed) {
-                Text("Couldn’t search stored articles. Reopen search to retry.", modifier = Modifier.padding(24.dp))
-            } else if (state.preparing || (results.isEmpty() && query != debouncedQuery)) {
+            } else if (state == null || state.preparing) {
                 Column(Modifier.padding(24.dp)) {
-                    if (state.preparing) Text("Preparing stored articles for search…")
+                    if (state?.preparing == true) Text("Preparing stored articles for search…")
                     CircularProgressIndicator()
                 }
+            } else if (state.failed) {
+                Column(Modifier.padding(24.dp)) {
+                    Text("Couldn’t search stored articles.")
+                    TextButton(onClick = { attempt++ }) { Text("Try again") }
+                }
             } else {
-                SearchEntryResults(results, listState) { onOpen(it, results) }
+                Column {
+                    if (state.hasMore) {
+                        Text(
+                            "Showing the newest ${results.size} matches. Refine your search to see older articles.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                        )
+                    }
+                    SearchEntryResults(results, listState) { onOpen(it, results) }
+                }
             }
             ScrollToTopButton(
                 listState,
@@ -229,8 +247,8 @@ private fun SearchEntryResults(
         KeyboardArticleList(
             entries, onOpen, Modifier.fillMaxSize().testTag("entry-list"),
             state = listState,
-        ) {
-            articleItems(entries) { entry ->
+        ) { sections ->
+            articleItems(sections) { entry ->
                 Column(Modifier.animateItem()) {
                     InputHeadlineRow(
                         entry = entry,

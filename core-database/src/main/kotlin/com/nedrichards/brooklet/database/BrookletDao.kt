@@ -42,17 +42,24 @@ abstract class BrookletDao {
                 entriesById(accountId, rows.map { it.id })
             }.associateBy { it.accountId to it.id }
             writeEntries(batch.map { incoming ->
-                val old = previous[incoming.accountId to incoming.id]
-                incoming.copy(
-                    searchTitle = ArticleSearchText.normalize(incoming.title),
-                    searchAuthor = ArticleSearchText.normalize(incoming.author.orEmpty()),
-                    searchBody = if (old?.html == incoming.html && old.searchVersion == ArticleSearchText.VERSION)
-                        old.searchBody else ArticleSearchText.body(incoming.html),
-                    searchVersion = ArticleSearchText.VERSION,
-                )
+                indexedEntry(incoming, previous[incoming.accountId to incoming.id])
             })
         }
     }
+
+    private fun indexedEntry(incoming: EntryEntity, old: EntryEntity?) = incoming.copy(
+        searchTitle = ArticleSearchText.normalize(incoming.title),
+        searchAuthor = ArticleSearchText.normalize(incoming.author.orEmpty()),
+        searchBody = if (old?.html == incoming.html && old.searchVersion == ArticleSearchText.VERSION)
+            old.searchBody else ArticleSearchText.body(incoming.html),
+        searchVersion = ArticleSearchText.VERSION,
+    )
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM entries WHERE accountId = :accountId AND searchVersion < :version)
+            OR EXISTS(SELECT 1 FROM feeds WHERE accountId = :accountId AND searchVersion < :version)
+    """)
+    abstract suspend fun needsSearchPreparation(accountId: Long, version: Int = ArticleSearchText.VERSION): Boolean
 
     @Query("SELECT * FROM entries WHERE accountId = :accountId AND searchVersion < :version LIMIT 100")
     abstract suspend fun entriesNeedingSearchText(accountId: Long, version: Int = ArticleSearchText.VERSION): List<EntryEntity>
@@ -105,15 +112,16 @@ abstract class BrookletDao {
         rows.forEach { row -> updateFeedSearchTextIfUnchanged(row.accountId, row.id, row.title, row.searchTitle) }
     }
 
+    // Let SQLite short-circuit cheap filters and metadata matches before scanning bodies.
     @Query(ENTRY_SUMMARY_QUERY + """
         WHERE e.accountId = :accountId
-            AND (e.searchTitle LIKE :pattern ESCAPE '\' OR e.searchAuthor LIKE :pattern ESCAPE '\'
-                OR e.searchBody LIKE :pattern ESCAPE '\' OR f.searchTitle LIKE :pattern ESCAPE '\')
             AND (:scope != 'inbox' OR e.read = 0)
-            AND ((:scope != 'saved' AND :savedOnly = 0) OR e.starred = 1 OR EXISTS (
-                SELECT 1 FROM pending_karakeep k WHERE k.accountId = e.accountId AND k.entryId = e.id))
             AND (:read IS NULL OR e.read = :read)
             AND (:feedId IS NULL OR e.feedId = :feedId)
+            AND ((:scope != 'saved' AND :savedOnly = 0) OR e.starred = 1 OR EXISTS (
+                SELECT 1 FROM pending_karakeep k WHERE k.accountId = e.accountId AND k.entryId = e.id))
+            AND (e.searchTitle LIKE :pattern ESCAPE '\' OR e.searchAuthor LIKE :pattern ESCAPE '\'
+                OR f.searchTitle LIKE :pattern ESCAPE '\' OR e.searchBody LIKE :pattern ESCAPE '\')
         ORDER BY e.publishedAt DESC, e.id DESC LIMIT 501
     """)
     abstract fun observeSearchEntries(accountId: Long, pattern: String, scope: String,
@@ -127,7 +135,17 @@ abstract class BrookletDao {
         ORDER BY f.title COLLATE NOCASE
     """)
     abstract fun observeSearchFeeds(accountId: Long, scope: String): Flow<List<FeedEntity>>
-    @Upsert abstract suspend fun upsertPosition(value: ReaderPositionEntity)
+    // A final asynchronous checkpoint can arrive after deletion or pruning.
+    @Query("""
+        INSERT OR REPLACE INTO reader_positions (accountId, entryId, firstVisibleBlock, offsetPx, updatedAt)
+        SELECT :accountId, :entryId, :block, :offset, :now
+        WHERE EXISTS (SELECT 1 FROM entries WHERE accountId = :accountId AND id = :entryId)
+    """)
+    protected abstract suspend fun savePositionIfPresent(accountId: Long, entryId: Long, block: Int, offset: Int, now: Long)
+
+    open suspend fun upsertPosition(value: ReaderPositionEntity) =
+        savePositionIfPresent(value.accountId, value.entryId, value.firstVisibleBlock, value.offsetPx, value.updatedAt)
+
     @Upsert abstract suspend fun upsertCursor(value: SyncCursorEntity)
     @Upsert abstract suspend fun upsertSyncState(value: SyncStateEntity)
     @Upsert abstract suspend fun upsertMutation(value: PendingMutationEntity)
@@ -138,12 +156,20 @@ abstract class BrookletDao {
     @Upsert abstract suspend fun upsertStoragePolicy(value: StoragePolicyEntity)
     @Query("SELECT * FROM storage_policy WHERE accountId = :accountId") abstract suspend fun storagePolicy(accountId: Long): StoragePolicyEntity?
 
+    @Transaction
+    open suspend fun saveSettings(config: KarakeepConfigEntity, policy: StoragePolicyEntity) {
+        check(account()?.id == config.accountId && policy.accountId == config.accountId)
+        upsertKarakeepConfig(config)
+        upsertStoragePolicy(policy)
+    }
+
     /** Removes every local record belonging to the account in one transaction. */
     @Transaction
     open suspend fun deleteAccountAndLocalData(accountId: Long) {
         deletePendingMutations(accountId)
         deletePendingKarakeep(accountId)
         deletePositions(accountId)
+        deleteEnclosures(accountId)
         deleteEntries(accountId)
         deleteFeeds(accountId)
         deleteCategories(accountId)
@@ -158,6 +184,8 @@ abstract class BrookletDao {
     protected abstract suspend fun deletePendingMutations(accountId: Long)
     @Query("DELETE FROM pending_karakeep WHERE accountId = :accountId")
     protected abstract suspend fun deletePendingKarakeep(accountId: Long)
+    @Query("DELETE FROM enclosures WHERE accountId = :accountId")
+    protected abstract suspend fun deleteEnclosures(accountId: Long)
     @Query("DELETE FROM reader_positions WHERE accountId = :accountId")
     protected abstract suspend fun deletePositions(accountId: Long)
     @Query("DELETE FROM entries WHERE accountId = :accountId")
@@ -317,7 +345,13 @@ abstract class BrookletDao {
                 searchVersion = existing?.searchVersion ?: 0,
             )
         }.filter { incoming -> incoming != local[incoming.id] }
-        if (changed.isNotEmpty()) upsertEntries(changed)
+        if (changed.isNotEmpty()) {
+            // Reuse the snapshot already read above, including its indexed body.
+            val indexed = withContext(Dispatchers.Default) {
+                changed.map { indexedEntry(it, local[it.id]) }
+            }
+            writeEntries(indexed)
+        }
     }
 
     @Transaction
@@ -353,7 +387,9 @@ abstract class BrookletDao {
 
     @Transaction
     open suspend fun mergeRemotePage(accountId: Long, remote: List<EntryEntity>, removedEntryIds: List<Long>) {
-        if (removedEntryIds.isNotEmpty()) deleteUnprotectedRemovedEntries(accountId, removedEntryIds)
+        if (removedEntryIds.isNotEmpty() && deleteUnprotectedRemovedEntries(accountId, removedEntryIds) > 0) {
+            deleteOrphanPositions(accountId)
+        }
         mergeRemoteEntries(accountId, remote)
     }
 
@@ -378,7 +414,20 @@ abstract class BrookletDao {
             ORDER BY e.publishedAt DESC LIMIT -1 OFFSET :keepAtMost
         )
     """)
-    abstract suspend fun pruneReadEntries(accountId: Long, cutoff: Long, keepAtMost: Int = 5000): Int
+    protected abstract suspend fun deleteOldReadEntries(accountId: Long, cutoff: Long, keepAtMost: Int): Int
+
+    @Query("""
+        DELETE FROM reader_positions WHERE accountId = :accountId
+        AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.accountId = :accountId AND e.id = reader_positions.entryId)
+    """)
+    protected abstract suspend fun deleteOrphanPositions(accountId: Long)
+
+    @Transaction
+    open suspend fun pruneReadEntries(accountId: Long, cutoff: Long, keepAtMost: Int = 5000): Int {
+        val deleted = deleteOldReadEntries(accountId, cutoff, keepAtMost)
+        if (deleted > 0) deleteOrphanPositions(accountId)
+        return deleted
+    }
 
     private companion object {
         /** Safely below the legacy SQLite 999-variable limit used by minSdk devices. */

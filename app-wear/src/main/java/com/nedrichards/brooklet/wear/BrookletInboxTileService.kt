@@ -2,7 +2,6 @@ package com.nedrichards.brooklet.wear
 
 import android.content.Intent
 import androidx.core.app.TaskStackBuilder
-import androidx.core.net.toUri
 import androidx.concurrent.futures.CallbackToFutureAdapter
 import androidx.wear.protolayout.ActionBuilders
 import androidx.wear.protolayout.DimensionBuilders
@@ -25,8 +24,10 @@ class BrookletInboxTileService : TileService() {
 
     override fun onTileRequest(requestParams: RequestBuilders.TileRequest): ListenableFuture<TileBuilders.Tile> {
         requestParams.currentState.lastClickableId
-            .removePrefix(ENTRY_CLICK_PREFIX)
-            .toLongOrNull()
+            .takeIf { it.startsWith(ENTRY_CLICK_PREFIX) }
+            ?.removePrefix(ENTRY_CLICK_PREFIX)
+            ?.toLongOrNull()
+            ?.takeIf { it > 0 }
             ?.let(::openEntry)
         return CallbackToFutureAdapter.getFuture { completer ->
             scope.launch {
@@ -87,7 +88,7 @@ class BrookletInboxTileService : TileService() {
 
     private fun openEntry(entryId: Long) {
         TaskStackBuilder.create(this).addNextIntentWithParentStack(
-            Intent(Intent.ACTION_VIEW, "brooklet://entry/$entryId".toUri(), this, MainActivity::class.java)
+            Intent(this, TileReaderActivity::class.java).putExtra(TileReaderActivity.EXTRA_ENTRY_ID, entryId)
         ).startActivities()
     }
 

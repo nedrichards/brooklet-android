@@ -1,6 +1,9 @@
 package com.nedrichards.brooklet
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -56,7 +59,7 @@ fun BrookletApp(sharedUrl: String? = null, onSharedUrlHandled: () -> Unit = {}) 
                     val account = state.account
                     if (account == null) SetupScreen(application)
                     else if (sharedUrl != null) SubscribeScreen(application, account.id, sharedUrl, onDismiss = onSharedUrlHandled)
-                    else InitialSyncGate(application, account.id)
+                    else InitialSyncGate(application, account.id, account.createdAt)
                 }
             }
         }
@@ -69,7 +72,7 @@ private sealed interface AccountLoadState {
 }
 
 @Composable
-private fun InitialSyncGate(application: BrookletApplication, accountId: Long) {
+private fun InitialSyncGate(application: BrookletApplication, accountId: Long, accountGeneration: Long) {
     val dao = application.database.dao()
     val cursorFlow = remember(accountId, dao) { dao.observeCursor(accountId) }
     val syncFlow = remember(accountId, dao) { dao.observeSyncState(accountId) }
@@ -96,13 +99,14 @@ private fun InitialSyncGate(application: BrookletApplication, accountId: Long) {
         MainShell(
             application = application,
             accountId = accountId,
+            accountGeneration = accountGeneration,
             suppressNewEntryNotifications = cursor?.lastSuccessfulSyncAt
                 ?.let { it < sessionStartedAt - FOREGROUND_SYNC_MAX_AGE_MS }
                 ?: true,
         )
     } else {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 BrookletContextIcon(
                     icon = Icons.Rounded.WaterDrop,
                     containerColor = androidx.compose.material3.MaterialTheme.colorScheme.primaryContainer,

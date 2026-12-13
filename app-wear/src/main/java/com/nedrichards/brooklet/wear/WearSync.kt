@@ -1,5 +1,6 @@
 package com.nedrichards.brooklet.wear
 
+import com.nedrichards.brooklet.network.serviceError
 import android.content.Context
 import androidx.wear.tiles.TileService
 import androidx.work.BackoffPolicy
@@ -56,6 +57,12 @@ internal fun existingWorkPolicy(intent: WatchWorkIntent): ExistingWorkPolicy = w
     WatchWorkIntent.PERIODIC -> error("Periodic work uses ExistingPeriodicWorkPolicy")
 }
 
+internal fun needsForegroundPull(sync: WearSyncStateEntity?, now: Long): Boolean {
+    if (sync?.phase == "RECONNECT_REQUIRED") return false
+    val lastSuccess = sync?.lastSuccessfulSyncAt ?: return true
+    return now - lastSuccess !in 0..TimeUnit.MINUTES.toMillis(30)
+}
+
 class WearSyncEngine(
     private val dao: WearDao,
     private val cipher: WearTokenCipher,
@@ -82,7 +89,7 @@ class WearSyncEngine(
             throw cancelled
         } catch (error: Throwable) {
             val reconnect = error is ApiException && error.kind == FailureKind.AUTHENTICATION
-            state(if (reconnect) "RECONNECT_REQUIRED" else "ERROR", error = safeError(error))
+            state(if (reconnect) "RECONNECT_REQUIRED" else "ERROR", error = serviceError(error))
             throw error
         }
     }
@@ -105,7 +112,7 @@ class WearSyncEngine(
             throw cancelled
         } catch (error: Throwable) {
             val reconnect = error is ApiException && error.kind == FailureKind.AUTHENTICATION
-            state(if (reconnect) "RECONNECT_REQUIRED" else "ERROR", error = safeError(error))
+            state(if (reconnect) "RECONNECT_REQUIRED" else "ERROR", error = serviceError(error))
             throw error
         }
     }
@@ -181,7 +188,8 @@ class WearSyncEngine(
             runCatching { client.saveToIntegration(item.entryId) }
                 .onSuccess { dao.acknowledgeKarakeep(item.entryId) }
                 .onFailure { error ->
-                    dao.recordKarakeepFailure(item.entryId, safeError(error))
+                    if (error is CancellationException) throw error
+                    dao.recordKarakeepFailure(item.entryId, serviceError(error))
                     if (error is java.io.IOException || error is ApiException && error.kind == FailureKind.RETRYABLE) throw error
                 }
         }
@@ -224,7 +232,6 @@ class WearSyncEngine(
         )
     }
 
-    private fun safeError(error: Throwable) = error.message?.take(240) ?: error::class.simpleName ?: "Sync failed"
 }
 
 class WearSyncScheduler(context: Context) {
@@ -299,9 +306,14 @@ class WearSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result = WearSyncCoordinator.exclusive {
         val intent = inputData.getString("intent")?.let { runCatching { WatchWorkIntent.valueOf(it) }.getOrNull() }
             ?: WatchWorkIntent.FOREGROUND
+        val dao = WearDatabase.getInstance(applicationContext).dao()
+        // Bootstrap or another pull may have finished while this request was queued.
+        if (intent == WatchWorkIntent.FOREGROUND && !needsForegroundPull(dao.syncState(), System.currentTimeMillis())) {
+            return@exclusive Result.success()
+        }
         try {
             try {
-                WearSyncEngine(WearDatabase.getInstance(applicationContext).dao(), WearTokenCipher()).run(
+                WearSyncEngine(dao, WearTokenCipher()).run(
                     pull = intent.pulls,
                     activeEntryId = { WearSyncCoordinator.activeReaderEntryId },
                 )
@@ -313,6 +325,11 @@ class WearSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 if (intent.retries && error.kind == FailureKind.RETRYABLE) Result.retry() else Result.failure()
             } catch (_: java.io.IOException) {
                 if (intent.retries) Result.retry() else Result.success()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The engine already stored a safe diagnostic. Keep raw response data out of worker logs.
+                Result.failure()
             }
         } finally {
             WearSyncScheduler(applicationContext).requestTileUpdate()

@@ -11,6 +11,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.OverscrollEffect
 import androidx.compose.foundation.rememberOverscrollEffect
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,13 +46,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
@@ -63,6 +70,7 @@ import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
@@ -79,9 +87,11 @@ import androidx.wear.compose.material3.rememberRevealState
 import androidx.wear.remote.interactions.RemoteActivityHelper
 import com.nedrichards.brooklet.model.DocumentBlock
 import com.nedrichards.brooklet.wear.data.WearEntrySummary
-import java.net.URI
+import com.nedrichards.brooklet.model.webUrl
 import java.util.UUID
-import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flowOf
@@ -96,39 +106,54 @@ import kotlinx.serialization.Serializable
 @Serializable private data object DisconnectDestination : NavKey
 @Serializable private data object ReconnectDestination : NavKey
 
-class MainActivity : ComponentActivity() {
+// Opening a reader can mark an article read. Only the private Tile entry point
+// may supply an article id. The launcher always ignores external intent data.
+class TileReaderActivity : MainActivity() {
+    override fun tileEntryId(intent: Intent): Long? =
+        intent.getLongExtra(EXTRA_ENTRY_ID, -1L).takeIf { it > 0 }
+
+    companion object {
+        const val EXTRA_ENTRY_ID = "com.nedrichards.brooklet.wear.ENTRY_ID"
+    }
+}
+
+open class MainActivity : ComponentActivity() {
     private var deepLinkEntryId by mutableStateOf<Long?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        deepLinkEntryId = intent.entryId()
+        if (savedInstanceState == null) deepLinkEntryId = tileEntryId(intent)
         setContent { BrookletWearApp(deepLinkEntryId) { deepLinkEntryId = null } }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        deepLinkEntryId = intent.entryId()
+        deepLinkEntryId = tileEntryId(intent)
     }
 
-    private fun Intent.entryId(): Long? = data?.takeIf { it.scheme == "brooklet" && it.host == "entry" }
-        ?.pathSegments?.firstOrNull()?.toLongOrNull()
+    protected open fun tileEntryId(intent: Intent): Long? = null
 }
 
 @Composable
 private fun BrookletWearApp(deepLinkEntryId: Long?, consumeDeepLink: () -> Unit) {
     val application = LocalContext.current.applicationContext as BrookletWearApplication
-    val account by application.repository.account.collectAsStateWithLifecycle(initialValue = null)
+    val hasAccount by application.repository.hasAccount.collectAsStateWithLifecycle(initialValue = null)
     MaterialTheme {
         AppScaffold {
-            if (account == null) {
+            // Wait for Room before deciding whether to request credentials.
+            if (hasAccount == null) return@AppScaffold
+            if (hasAccount == false) {
                 SetupScreen(application.provisioning)
             } else {
                 val backStack = rememberNavBackStack(InboxDestination)
-                val sync by application.repository.syncState.collectAsStateWithLifecycle(initialValue = null)
-                LaunchedEffect(account, sync?.lastSuccessfulSyncAt) {
-                    val age = System.currentTimeMillis() - (sync?.lastSuccessfulSyncAt ?: 0L)
-                    if (age > TimeUnit.MINUTES.toMillis(30)) application.scheduler.enqueueForeground()
+                val scope = rememberCoroutineScope()
+                LifecycleStartEffect(application) {
+                    val check = scope.launch {
+                        val sync = application.database.dao().syncState()
+                        if (needsForegroundPull(sync, System.currentTimeMillis())) application.scheduler.enqueueForeground()
+                    }
+                    onStopOrDispose { check.cancel() }
                 }
                 LaunchedEffect(deepLinkEntryId) {
                     deepLinkEntryId?.let { id ->
@@ -143,7 +168,11 @@ private fun BrookletWearApp(deepLinkEntryId: Long?, consumeDeepLink: () -> Unit)
                         entry<InboxDestination> {
                             InboxScreen(application, onOpen = { backStack.add(ReaderDestination(it)) }, onStatus = { backStack.add(StatusDestination) })
                         }
-                        entry<ReaderDestination> { key -> ReaderScreen(application, key.entryId) }
+                        entry<ReaderDestination> { key ->
+                            ReaderScreen(application, key.entryId) {
+                                if (backStack.lastOrNull() == key) backStack.removeAt(backStack.lastIndex)
+                            }
+                        }
                         entry<StatusDestination> {
                             StatusScreen(
                                 application,
@@ -202,38 +231,37 @@ internal fun SetupContent(
     directDevelopmentSetup: Boolean,
     onRetry: () -> Unit,
 ) {
-    WearList { _ ->
-        item { ListHeader { Text("Brooklet") } }
+    val retry = if (state.retryAvailable && !state.requesting) EdgeAction("Try again", onRetry) else null
+    WearList(edgeAction = retry) {
         item {
-            Text(
-                when {
-                    reconnect && directDevelopmentSetup -> "Reconnect Brooklet"
-                    reconnect -> "Reconnect using your phone"
-                    directDevelopmentSetup -> "Setting up Brooklet"
-                    else -> "Set up using your phone"
-                },
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
+            ListHeader {
+                Text(
+                    when {
+                        reconnect -> "Reconnect watch"
+                        directDevelopmentSetup -> "Brooklet"
+                        else -> "Set up Brooklet"
+                    },
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         if (reconnect) item {
             Text(
                 "Approval replaces this watch's cached articles and queued watch actions. Phone and Miniflux data are unchanged.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
-        item { Text(state.status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp)) }
-        if (state.retryAvailable) {
-            item {
-                Button(
-                    onClick = onRetry,
-                    enabled = !state.requesting,
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                    label = { Text("Try again") },
-                )
-            }
+        item {
+            Text(
+                state.status,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
     }
 }
@@ -554,9 +582,13 @@ private fun InboxArticleRow(entry: WearEntrySummary, onOpen: () -> Unit, onRead:
 }
 
 @Composable
-private fun ReaderScreen(application: BrookletWearApplication, entryId: Long) {
-    val entry by application.repository.entry(entryId).collectAsStateWithLifecycle(initialValue = null)
-    val karakeep by application.repository.karakeep(entryId).collectAsStateWithLifecycle(initialValue = null)
+private fun ReaderScreen(application: BrookletWearApplication, entryId: Long, onBack: () -> Unit) {
+    val article by remember(application, entryId) { application.repository.reader(entryId) }
+        .collectAsStateWithLifecycle(initialValue = null)
+    val entry = article?.entry
+    val blocks = article?.blocks.orEmpty()
+    val karakeep by remember(application, entryId) { application.repository.karakeep(entryId) }
+        .collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf<String?>(null) }
     var keepUnreadRequested by rememberSaveable(entryId) { mutableStateOf(false) }
@@ -565,7 +597,8 @@ private fun ReaderScreen(application: BrookletWearApplication, entryId: Long) {
         message = it
         Toast.makeText(context, it, Toast.LENGTH_LONG).show()
     }
-    val blocks = remember(entry?.blocksJson) { application.repository.blocks(entry?.blocksJson.orEmpty()) }
+    var fetchAttempt by remember(entryId) { mutableIntStateOf(0) }
+    var bodyFailure by remember(entryId) { mutableStateOf<String?>(null) }
     var positionLoaded by remember(entryId) { mutableStateOf(false) }
     var savedPosition by remember(entryId) { mutableStateOf<com.nedrichards.brooklet.wear.data.WearReaderPositionEntity?>(null) }
     LaunchedEffect(entryId) {
@@ -584,19 +617,24 @@ private fun ReaderScreen(application: BrookletWearApplication, entryId: Long) {
                 .onFailure { message = "Could not keep this article unread" }
         }
     }
-    LaunchedEffect(entryId, entry?.bodyBytes) {
-        val value = entry ?: return@LaunchedEffect
-        if (value.bodyBytes == 0) {
-            runCatching {
+    LaunchedEffect(entryId, entry?.bodyBytes, fetchAttempt) {
+        if (entry == null) return@LaunchedEffect
+        bodyFailure = null
+        if (entry.bodyBytes > 0) {
+            application.repository.touchBody(entryId)
+            return@LaunchedEffect
+        }
+        try {
+            val available = withContext(Dispatchers.IO) {
                 WearSyncCoordinator.exclusive {
                     WearSyncEngine(application.database.dao(), com.nedrichards.brooklet.wear.data.WearTokenCipher()).fetchBody(entryId)
-                }
-            }.onSuccess { available ->
-                application.scheduler.requestTileUpdate()
-                if (!available) message = "Article body is unavailable"
-            }.onFailure { message = "Article body unavailable offline" }
-        } else {
-            application.repository.touchBody(entryId)
+                }.also { application.scheduler.requestTileUpdate() }
+            }
+            if (!available) bodyFailure = "Article body is unavailable"
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            bodyFailure = "Could not load this article"
         }
     }
     LaunchedEffect(entryId, blocks.isNotEmpty(), keepUnreadRequested) {
@@ -604,8 +642,31 @@ private fun ReaderScreen(application: BrookletWearApplication, entryId: Long) {
             application.repository.setRead(entryId, true)
         }
     }
-    if (!positionLoaded || entry == null) {
+    if (!positionLoaded || article == null) {
         WearList { item { Text("Opening article…", modifier = Modifier.fillMaxWidth().padding(16.dp)) } }
+        return
+    }
+    if (entry == null) {
+        UnavailableArticle(onBack)
+        return
+    }
+    // Never restore or checkpoint an article against a short placeholder list.
+    if (blocks.isEmpty()) {
+        WearList {
+            item { ListHeader { Text(entry.title, maxLines = 2, overflow = TextOverflow.Ellipsis) } }
+            item {
+                Text(
+                    bodyFailure ?: if (entry.bodyBytes == 0) "Opening article…" else "Article body is unavailable",
+                    modifier = Modifier.padding(horizontal = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            if (bodyFailure != null) item {
+                Button(onClick = { fetchAttempt++ }, modifier = Modifier.fillMaxWidth(), label = { Text("Try again") })
+            }
+            item {
+                Button(onClick = { openPhone(entry.url) }, modifier = Modifier.fillMaxWidth(), label = { Text("Open on phone") })
+            }
+        }
         return
     }
     val savePosition = remember(application, entryId) {
@@ -618,13 +679,12 @@ private fun ReaderScreen(application: BrookletWearApplication, entryId: Long) {
         onPositionChanged = savePosition,
     ) { _ ->
         item { Spacer(Modifier.height(18.dp)) }
-        item { Text(entry?.title ?: "Article", style = MaterialTheme.typography.titleLarge, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) }
+        item { Text(entry.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }.fillMaxWidth().padding(horizontal = 12.dp)) }
         item {
             Button(
                 onClick = keepUnread,
-                enabled = entry != null,
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text(if (keepUnreadRequested && entry?.read == false) "Kept unread" else "Keep unread") },
+                label = { Text(if (keepUnreadRequested && !entry.read) "Kept unread" else "Keep unread") },
             )
         }
         message?.let { text -> item { Text(text, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 12.dp)) } }
@@ -633,7 +693,7 @@ private fun ReaderScreen(application: BrookletWearApplication, entryId: Long) {
             block.links().forEach { link ->
                 item {
                     FilledTonalButton(
-                        onClick = { openPhone(resolveLink(entry?.url.orEmpty(), link.url)) },
+                        onClick = { openPhone(resolveLink(entry.url, link.url)) },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text(link.text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         secondaryLabel = { Text("Open link on phone") },
@@ -641,21 +701,19 @@ private fun ReaderScreen(application: BrookletWearApplication, entryId: Long) {
                 }
             }
         }
-        if (entry?.bodyTruncated == true) item {
-            Button(onClick = { openPhone(entry?.url.orEmpty()) }, modifier = Modifier.fillMaxWidth(), label = { Text("Continue on phone") })
+        if (entry.bodyTruncated) item {
+            Button(onClick = { openPhone(entry.url) }, modifier = Modifier.fillMaxWidth(), label = { Text("Continue on phone") })
         }
         item {
             Button(
-                onClick = { scope.launch { application.repository.setStarred(entryId, entry?.starred != true) } },
-                enabled = entry != null,
+                onClick = { scope.launch { application.repository.setStarred(entryId, !entry.starred) } },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text(if (entry?.starred == true) "Unsave" else "Save") },
+                label = { Text(if (entry.starred) "Unsave" else "Save") },
             )
         }
         item {
             Button(
                 onClick = { scope.launch { application.repository.sendToKarakeep(entryId) } },
-                enabled = entry != null,
                 modifier = Modifier.fillMaxWidth(),
                 label = {
                     Text(
@@ -671,8 +729,7 @@ private fun ReaderScreen(application: BrookletWearApplication, entryId: Long) {
         }
         item {
             Button(
-                onClick = { openPhone(entry?.url.orEmpty()) },
-                enabled = entry != null,
+                onClick = { openPhone(entry.url) },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Open on phone") },
             )
@@ -680,12 +737,11 @@ private fun ReaderScreen(application: BrookletWearApplication, entryId: Long) {
         item {
             Button(
                 onClick = keepUnread,
-                enabled = entry != null,
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text(if (keepUnreadRequested && entry?.read == false) "Kept unread" else "Keep unread") },
+                label = { Text(if (keepUnreadRequested && !entry.read) "Kept unread" else "Keep unread") },
             )
         }
-        if (keepUnreadRequested && entry?.read == false) {
+        if (keepUnreadRequested && !entry.read) {
             item {
                 Text(
                     "This article will stay in your Inbox",
@@ -706,10 +762,19 @@ internal fun shouldAutomaticallyMarkRead(
 ): Boolean = hasRenderableContent && isUnread && !keepUnreadRequested
 
 @Composable
+internal fun UnavailableArticle(onBack: () -> Unit) {
+    WearList(edgeAction = EdgeAction("Back", onBack)) {
+        item {
+            Text("This article is no longer available", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(16.dp))
+        }
+    }
+}
+
+@Composable
 private fun ReaderBlock(block: DocumentBlock) {
     val modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
     when (block) {
-        is DocumentBlock.Heading -> Text(block.text, style = if (block.level <= 2) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium, modifier = modifier)
+        is DocumentBlock.Heading -> Text(block.text, style = if (block.level <= 2) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium, modifier = modifier.semantics { heading() })
         is DocumentBlock.Paragraph -> Text(block.text, style = MaterialTheme.typography.bodyLarge, modifier = modifier)
         is DocumentBlock.Quote -> Text("“${block.text}”", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
         is DocumentBlock.Code -> Text(block.text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainer).padding(8.dp))
@@ -733,12 +798,12 @@ private fun DocumentBlock.links() = when (this) {
 private fun rememberOpenOnPhone(onMessage: (String) -> Unit): (String) -> Unit {
     val context = LocalContext.current
     return remember(context, onMessage) {{ url: String ->
-        val resolved = runCatching { URI(url).takeIf { it.scheme == "https" || it.scheme == "http" } }.getOrNull()
+        val resolved = webUrl(url)
         if (resolved == null) {
             onMessage("This link cannot be opened")
         } else {
             runCatching {
-                val future = RemoteActivityHelper(context).startRemoteActivity(Intent(Intent.ACTION_VIEW, resolved.toString().toUri()))
+                val future = RemoteActivityHelper(context).startRemoteActivity(Intent(Intent.ACTION_VIEW, resolved.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
                 future.addListener({
                     runCatching { future.get() }.onFailure { onMessage("Phone unavailable. Try again when it is connected.") }
                 }, context.mainExecutor)
@@ -747,9 +812,7 @@ private fun rememberOpenOnPhone(onMessage: (String) -> Unit): (String) -> Unit {
     }}
 }
 
-private fun resolveLink(articleUrl: String, link: String): String = runCatching {
-    URI(articleUrl).resolve(link).toString()
-}.getOrDefault(link)
+private fun resolveLink(articleUrl: String, link: String): String = webUrl(link, articleUrl).orEmpty()
 
 @Composable
 private fun StatusScreen(
@@ -842,9 +905,12 @@ private fun DisconnectScreen(application: BrookletWearApplication, onDisconnecte
     }
 }
 
+private data class EdgeAction(val label: String, val onClick: () -> Unit)
+
 @Composable
 private fun WearList(
     modifier: Modifier = Modifier,
+    edgeAction: EdgeAction? = null,
     initialAnchorItemIndex: Int = 0,
     initialAnchorItemScrollOffset: Int = 0,
     onPositionChanged: ((Int, Int) -> Unit)? = null,
@@ -855,12 +921,14 @@ private fun WearList(
     val state = listState ?: rememberTransformingLazyColumnState(initialAnchorItemIndex, initialAnchorItemScrollOffset)
     LaunchedEffect(state, onPositionChanged) {
         if (onPositionChanged != null) {
-            snapshotFlow { state.anchorItemIndex to state.anchorItemScrollOffset }
-                .distinctUntilChanged()
-                .collectLatest { (index, offset) ->
+            snapshotFlow {
+                if (state.isScrollInProgress) null else state.anchorItemIndex to state.anchorItemScrollOffset
+            }.collectLatest { position ->
+                if (position != null) {
                     delay(500)
-                    onPositionChanged(index, offset)
+                    onPositionChanged(position.first, position.second)
                 }
+            }
         }
     }
     DisposableEffect(state, onPositionChanged) {
@@ -868,7 +936,7 @@ private fun WearList(
             onPositionChanged?.invoke(state.anchorItemIndex, state.anchorItemScrollOffset)
         }
     }
-    ScreenScaffold(scrollState = state) { padding ->
+    val list: @Composable BoxScope.(PaddingValues) -> Unit = { padding ->
         TransformingLazyColumn(
             state = state,
             contentPadding = padding,
@@ -877,6 +945,22 @@ private fun WearList(
         ) {
             content(state)
         }
+    }
+    if (edgeAction == null) {
+        ScreenScaffold(scrollState = state, content = list)
+    } else {
+        ScreenScaffold(
+            scrollState = state,
+            edgeButton = {
+                EdgeButton(
+                    onClick = edgeAction.onClick,
+                    modifier = Modifier.scrollable(
+                        state, Orientation.Vertical, reverseDirection = true, overscrollEffect = rememberOverscrollEffect(),
+                    ),
+                ) { Text(edgeAction.label) }
+            },
+            content = list,
+        )
     }
 }
 

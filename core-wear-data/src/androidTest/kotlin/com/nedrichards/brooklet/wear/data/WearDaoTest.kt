@@ -105,13 +105,34 @@ class WearDaoTest {
     }
 
     @Test fun readerPositionPersistsAndIsDeletedWithWatchData() = runBlocking {
+        dao.upsertEntries(listOf(entry(7)))
         dao.upsertReaderPosition(WearReaderPositionEntity(7, 12, 34, 100))
+        dao.upsertReaderPosition(WearReaderPositionEntity(7, 3, 4, 50))
         assertEquals(12, dao.readerPosition(7)?.anchorItemIndex)
         assertEquals(34, dao.readerPosition(7)?.anchorItemScrollOffset)
 
         dao.disconnectAndDeleteAll()
 
+        dao.upsertReaderPosition(WearReaderPositionEntity(7, 1, 2, 150))
         assertNull(dao.readerPosition(7))
+    }
+
+    @Test fun repeatedRemotePagesOnlyWriteChangedArticles() = runBlocking {
+        val remote = listOf(entry(1), entry(2))
+        dao.mergeRemoteEntries(remote)
+        dao.setRead(1, true, 50)
+        val sql = database.openHelper.writableDatabase
+        sql.execSQL("CREATE TABLE merge_audit (entryId INTEGER)")
+        sql.execSQL("CREATE TRIGGER audit AFTER UPDATE ON wear_entries BEGIN INSERT INTO merge_audit VALUES (NEW.id); END")
+        dao.mergeRemoteEntries(remote)
+        dao.mergeRemoteEntries(listOf(entry(1, bodyBytes = 0), entry(2, changedAt = 20)))
+        sql.query("SELECT entryId FROM merge_audit").use {
+            assertEquals(1, it.count)
+            assertTrue(it.moveToFirst())
+            assertEquals(2L, it.getLong(0))
+        }
+        assertTrue(requireNotNull(dao.entry(1)).read)
+        assertEquals(4, dao.entry(1)?.bodyBytes)
     }
 
     @Test fun cacheEvictsOldBodiesBeforeRowsAndProtectsActiveAndPendingEntries() = runBlocking {
