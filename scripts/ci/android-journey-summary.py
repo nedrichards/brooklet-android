@@ -17,15 +17,21 @@ for path in files:
         count += 1
         skipped += case.find("skipped") is not None
         for kind in ("failure", "error"):
-            if case.find(kind) is not None:
+            issue = case.find(kind)
+            if issue is not None:
                 failed += 1
                 lines.append(f"- {kind}: `{case.get('classname', '')}.{case.get('name', '')}`")
+                lines.extend(["```text", *(issue.text or "").strip().splitlines()[:12], "```"])
 if not files:
     lines.append(
         "No instrumentation XML was produced. Inspect emulator startup and command logs; no assertion outcome can be inferred."
     )
 else:
     lines.append(f"{count} executed test records; {failed} failures/errors; {skipped} skipped.")
+if failed:
+    lines.append("Instrumentation reported failing test cases. See the assertions above, even if the emulator step also failed.")
+elif os.getenv("EMULATOR_OUTCOME") != "success":
+    lines.append("Emulator setup or execution failed; passing or missing XML does not establish a successful journey run.")
 lines.append(
     "Fixture screenshots, when produced by tests, are retained with the reports. This is emulator evidence, not physical-device acceptance."
 )

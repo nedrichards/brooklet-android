@@ -267,8 +267,15 @@ class KeyboardJourneyTest {
         seed(6)
         shell()
         chord(Key.CtrlLeft, Key.Three)
+        compose.onNodeWithText("Browse").assertIsDisplayed()
         key(Key.DirectionDown)
+        compose.onNodeWithText("All articles").assertIsSelected()
         key(Key.Enter)
+        // Library starts a new Room Flow for this scope. Compose idleness
+        // alone does not wait for its first database emission.
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("entry-6").fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithTag("entry-list").assertIsDisplayed()
         key(Key.DirectionDown)
         selected(6)
@@ -284,11 +291,16 @@ class KeyboardJourneyTest {
         key(Key.DirectionDown)
         key(Key.Enter)
         readerDisplayed()
+        // Scroll commands launch coroutines; await the resulting viewport,
+        // rather than assuming key dispatch means layout has completed.
         key(Key.MoveEnd)
+        compose.waitUntil(5_000) { compose.onNodeWithText("Next").isDisplayed() }
         compose.onNodeWithText("Next").assertIsDisplayed()
         key(Key.MoveHome)
+        compose.waitUntil(5_000) { compose.onNodeWithText("Headline 3").isDisplayed() }
         compose.onNodeWithText("Headline 3").assertIsDisplayed()
         key(Key.Spacebar)
+        compose.waitUntil(5_000) { !compose.onNodeWithText("Headline 3").isDisplayed() }
         compose.onNodeWithText("Headline 3").assertIsNotDisplayed()
         chord(Key.AltLeft, Key.PageDown)
         readerDisplayed("Headline 2")
