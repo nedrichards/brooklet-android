@@ -5,6 +5,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HtmlDocumentParserTest {
+    @Test fun `preserves language hints and whitespace in code blocks`() {
+        val blocks = HtmlDocumentParser.parse(
+            "<pre class='language-java'><code class='source language-kotlin'>fun main() {\n    println(&quot;Hi&quot;)\n}</code></pre>" +
+                "<pre class='language-c++'><code>int x;</code></pre>" +
+                "<pre><code class='language-'>plain</code></pre>",
+        )
+
+        assertEquals(
+            listOf(
+                DocumentBlock.Code("fun main() {\n    println(\"Hi\")\n}", "kotlin"),
+                DocumentBlock.Code("int x;", "c++"),
+                DocumentBlock.Code("plain"),
+            ),
+            blocks,
+        )
+    }
+
     @Test fun `parses useful blocks and decodes text`() {
         val blocks = HtmlDocumentParser.parse("<h2>News &amp; notes</h2><p>Hello <b>Brooklet</b>.</p><img src=\"https://e/x.jpg\" alt=\"A view\">")
         assertEquals(DocumentBlock.Heading(2, "News & notes"), blocks[0])

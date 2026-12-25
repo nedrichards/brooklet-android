@@ -10,6 +10,7 @@ object HtmlDocumentParser {
     private val ignored = setOf("script", "style", "noscript", "template")
     private val tableTags = setOf("tbody", "thead", "tfoot", "tr", "td", "th")
     private val mediaTags = setOf("iframe", "audio", "video")
+    private val languageName = Regex("[A-Za-z0-9_+#.-]+")
     private val heading = Regex("h[1-6]")
     private val whitespace = Regex("[\\s\\u00a0]+")
     private val containers = setOf("div", "article", "section", "main", "body", "html", "figure", "header", "footer")
@@ -68,7 +69,11 @@ object HtmlDocumentParser {
                 tag in tableTags -> { flush(); walk(node.childNodes(), out, quote, depth) }
                 tag == "img" -> { flush(); image(node)?.let(out::add) }
                 tag in mediaTags -> { flush(); media(node)?.let(out::add) }
-                tag == "pre" -> { flush(); out += DocumentBlock.Code(node.wholeText()) }
+                tag == "pre" -> {
+                    flush()
+                    val language = node.selectFirst("code")?.let(::codeLanguage) ?: codeLanguage(node)
+                    out += DocumentBlock.Code(node.wholeText(), language)
+                }
                 heading.matches(tag) -> {
                     flush(); val text = text(node.childNodes())
                     if (text.isNotBlank()) out += DocumentBlock.Heading(tag.drop(1).toInt(), text, rich(node.childNodes()), links(node.childNodes()))
@@ -84,6 +89,10 @@ object HtmlDocumentParser {
             }
         }
         flush()
+    }
+
+    private fun codeLanguage(element: Element): String? = element.classNames().firstNotNullOfOrNull { name ->
+        name.removePrefix("language-").takeIf { it != name && languageName.matches(it) }
     }
 
     private fun paragraph(nodes: List<Node>, quote: Boolean): DocumentBlock? {

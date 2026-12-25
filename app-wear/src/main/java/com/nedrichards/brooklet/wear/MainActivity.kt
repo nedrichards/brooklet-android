@@ -777,7 +777,19 @@ private fun ReaderBlock(block: DocumentBlock) {
         is DocumentBlock.Heading -> Text(block.text, style = if (block.level <= 2) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium, modifier = modifier.semantics { heading() })
         is DocumentBlock.Paragraph -> Text(block.text, style = MaterialTheme.typography.bodyLarge, modifier = modifier)
         is DocumentBlock.Quote -> Text("“${block.text}”", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
-        is DocumentBlock.Code -> Text(block.text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainer).padding(8.dp))
+        is DocumentBlock.Code -> Column(modifier.background(MaterialTheme.colorScheme.surfaceContainer).padding(8.dp)) {
+            block.language?.let { language ->
+                Text(
+                    language,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(block.text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+        }
         is DocumentBlock.ListItem -> Text("  ".repeat(block.depth.coerceIn(0, 6)) + (block.ordinal?.let { "$it. " } ?: if (block.ordered) "1. " else "• ") + block.text, style = MaterialTheme.typography.bodyMedium, modifier = modifier)
         is DocumentBlock.Caption -> Text(block.text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
         is DocumentBlock.Table -> Text(block.rows.joinToString("\n") { it.joinToString(" · ") }, style = MaterialTheme.typography.bodySmall, modifier = modifier)

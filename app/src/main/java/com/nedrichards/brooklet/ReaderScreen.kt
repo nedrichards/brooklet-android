@@ -522,7 +522,19 @@ private fun DocumentBlockView(block: DocumentBlock, articleUrl: String, online: 
                 .padding(12.dp),
             MaterialTheme.typography.bodyLarge,
         )
-        is DocumentBlock.Code -> Text(block.text, fontFamily = FontFamily.Monospace, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).background(MaterialTheme.colorScheme.surfaceContainer).padding(12.dp))
+        is DocumentBlock.Code -> Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).background(MaterialTheme.colorScheme.surfaceContainer).padding(12.dp)) {
+            block.language?.let { language ->
+                Text(
+                    language,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(block.text, fontFamily = FontFamily.Monospace)
+        }
         is DocumentBlock.ListItem -> Row(Modifier.padding(start = (24 + block.depth.coerceAtMost(12) * 16).dp, end = 24.dp, top = 3.dp, bottom = 3.dp)) { Text(block.ordinal?.let { "$it. " } ?: if (block.ordered) "1. " else "• ", fontWeight = FontWeight.Bold); RichArticleText(block.html, block.text, articleUrl, Modifier.weight(1f), MaterialTheme.typography.bodyLarge) }
         is DocumentBlock.Caption -> RichArticleText(block.html, block.text, articleUrl, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), MaterialTheme.typography.labelMedium)
         is DocumentBlock.Table -> ArticleTable(block, articleUrl)
