@@ -18,3 +18,5 @@ release.properties
 .env.*
 
 /.ci-results/
+/artwork/android-icon-exploration/
+/work/
