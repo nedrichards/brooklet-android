@@ -14,7 +14,7 @@ android {
     sourceSets { getByName("androidTest").assets.directories.add("schemas") }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
-kotlin { jvmToolchain(17) }
+kotlin { jvmToolchain(25) }
 dependencies {
     implementation(project(":core-model"))
     implementation(libs.androidx.room.runtime)

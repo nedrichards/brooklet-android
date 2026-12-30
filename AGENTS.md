@@ -33,7 +33,7 @@ offline-first behavior.
 
 ## Android implementation and verification
 
-- Use the repository Gradle wrapper and the configured JDK 17 toolchain. Do not
+- Use the repository Gradle wrapper and the configured JDK 25 toolchain. Do not
   change the Android Gradle Plugin, Kotlin, SDK, or dependency versions without
   checking compatibility across all affected modules and CI.
 - Add or update focused unit, integration, or Compose tests for behavioral and

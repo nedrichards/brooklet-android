@@ -55,7 +55,7 @@ android {
     packaging.resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
 }
 
-kotlin { jvmToolchain(17) }
+kotlin { jvmToolchain(25) }
 
 dependencies {
     coreLibraryDesugaring(libs.desugar.jdk.libs)

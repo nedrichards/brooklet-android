@@ -34,12 +34,12 @@ phone application is the `app-phone` Gradle module and the independently
 packaged Wear OS application is `app-wear`.
 
 ```sh
-JAVA_HOME=/path/to/jdk-17 \
+JAVA_HOME=/path/to/jdk-25 \
 GRADLE_USER_HOME="$PWD/.gradle-local" \
 ./gradlew :core-model:test :app-phone:assembleDebug :app-wear:assembleDebug
 ```
 
-Set `JAVA_HOME` to a local JDK 17 installation; the path above is only an
+Set `JAVA_HOME` to your local JDK 25 installation. The path above is an
 example. Never commit `local.properties`, signing keys, emulator captures,
 logs, or generated `build/` output. These are ignored by the repository and
 may contain machine-specific paths or private test data.
@@ -121,10 +121,10 @@ Build the matching pair with
 `./gradlew :app-phone:assembleRelease :app-wear:assembleRelease`. These artifacts
 are for local testing only and must not be uploaded to Play.
 
-To run all the development checks Use JDK 17 and a repository-local Gradle cache:
+Run the development checks with JDK 25 and a repository-local Gradle cache:
 
 ```sh
-JAVA_HOME=/path/to/jdk-17 \
+JAVA_HOME=/path/to/jdk-25 \
 GRADLE_USER_HOME="$PWD/.gradle-local" \
 ./gradlew :core-model:test :core-network:test :core-sync:test \
   :app-phone:testDebugUnitTest :app-wear:testDebugUnitTest lintDebug \

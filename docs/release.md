@@ -19,10 +19,10 @@ This document is a release rehearsal, not a promise to publish a binary.
 
 ## Build and test
 
-Use JDK 17 and a private local Gradle cache:
+Use JDK 25 and a private local Gradle cache:
 
 ```sh
-JAVA_HOME=/path/to/jdk-17 \
+JAVA_HOME=/path/to/jdk-25 \
 GRADLE_USER_HOME="$PWD/.gradle-local" \
 ./gradlew :core-model:test :core-network:test :core-sync:test \
   :app-phone:testDebugUnitTest :app-wear:testDebugUnitTest lintDebug \

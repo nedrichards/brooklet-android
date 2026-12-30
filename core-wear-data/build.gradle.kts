@@ -16,7 +16,7 @@ android {
     }
 }
 
-kotlin { jvmToolchain(17) }
+kotlin { jvmToolchain(25) }
 
 dependencies {
     implementation(project(":core-model"))
