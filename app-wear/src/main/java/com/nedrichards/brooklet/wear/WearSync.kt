@@ -9,8 +9,13 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.Operation
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.emitAll
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.await
@@ -27,6 +32,7 @@ import com.nedrichards.brooklet.network.MinifluxClient
 import com.nedrichards.brooklet.wear.data.WearDao
 import com.nedrichards.brooklet.wear.data.WearDatabase
 import com.nedrichards.brooklet.wear.data.WearEntryEntity
+import com.nedrichards.brooklet.wear.data.WearMutationEntity
 import com.nedrichards.brooklet.wear.data.WearSyncStateEntity
 import com.nedrichards.brooklet.wear.data.WearTokenCipher
 import java.time.Instant
@@ -40,8 +46,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 internal enum class WatchWorkIntent(val pulls: Boolean, val retries: Boolean) {
     ACTION_DELIVERY(false, true),
@@ -53,8 +57,15 @@ internal enum class WatchWorkIntent(val pulls: Boolean, val retries: Boolean) {
 
 internal fun existingWorkPolicy(intent: WatchWorkIntent): ExistingWorkPolicy = when (intent) {
     WatchWorkIntent.ACTION_DELIVERY, WatchWorkIntent.FOREGROUND -> ExistingWorkPolicy.APPEND_OR_REPLACE
-    WatchWorkIntent.USER_SYNC, WatchWorkIntent.BOOTSTRAP -> ExistingWorkPolicy.REPLACE
+    WatchWorkIntent.USER_SYNC -> ExistingWorkPolicy.KEEP
+    WatchWorkIntent.BOOTSTRAP -> ExistingWorkPolicy.REPLACE
     WatchWorkIntent.PERIODIC -> error("Periodic work uses ExistingPeriodicWorkPolicy")
+}
+
+internal fun List<WearMutationEntity>.readyForDelivery() = filter { it.lastError == null }
+
+internal fun needsActionRecovery(work: List<WorkInfo>) = work.none {
+    !it.state.isFinished && WatchWorkIntent.ACTION_DELIVERY.name in it.tags
 }
 
 internal fun needsForegroundPull(sync: WearSyncStateEntity?, now: Long): Boolean {
@@ -63,22 +74,44 @@ internal fun needsForegroundPull(sync: WearSyncStateEntity?, now: Long): Boolean
     return now - lastSuccess !in 0..TimeUnit.MINUTES.toMillis(30)
 }
 
+// Only read/star setters are idempotent. Never replay integration POSTs here.
+internal suspend fun <T> deliverBatch(
+    rows: List<T>,
+    send: suspend (List<T>) -> Unit,
+    reject: suspend (T, ApiException) -> Unit,
+) {
+    try {
+        send(rows)
+    } catch (error: ApiException) {
+        if (error.kind != FailureKind.MALFORMED_REQUEST) throw error
+        if (rows.size == 1) reject(rows.single(), error)
+        else rows.chunked((rows.size + 1) / 2).forEach { deliverBatch(it, send, reject) }
+    }
+}
+
+// Bump the prefix when the watch document format or normalization changes.
+internal fun bodyFingerprint(html: String): String = "1:" + java.util.Base64.getEncoder()
+    .encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(html.encodeToByteArray()))
+
 class WearSyncEngine(
     private val dao: WearDao,
     private val cipher: WearTokenCipher,
     private val clock: () -> Long = System::currentTimeMillis,
     private val clients: (String, String) -> MinifluxClient = { url, token -> MinifluxClient(url, token) },
 ) {
-    private val json = Json { encodeDefaults = true }
 
     suspend fun run(pull: Boolean = true, activeEntryId: () -> Long = { -1 }) {
         val account = dao.account() ?: return
+        // A pull may already have drained the queue during the debounce window.
+        // An empty delivery must not clear a failed pull's recovery prompt.
+        val actions = dao.pendingMutations().readyForDelivery()
+        if (!pull && actions.isEmpty()) return
         try {
             state("CONNECTING")
             val token = cipher.decrypt(WearTokenCipher.Encrypted(account.tokenCiphertext, account.tokenIv))
             val client = clients(account.serverUrl, token)
             state("PUSHING_ACTIONS")
-            push(client)
+            push(client, actions)
             if (pull) {
                 if (dao.syncState()?.bootstrapped != true) bootstrap(client) else incrementalPull(client)
                 state("PRUNING")
@@ -156,10 +189,11 @@ class WearSyncEngine(
             val removed = page.entries.filter {
                 MinifluxEntryStatus.fromWire(it.status) == MinifluxEntryStatus.REMOVED
             }.map { it.id }
+            val cached = dao.cachedBodies(page.entries.map { it.id }).associate { it.id to it.bodyFingerprint }
             dao.mergeRemotePage(
                 page.entries.filter {
                     MinifluxEntryStatus.fromWire(it.status) in setOf(MinifluxEntryStatus.UNREAD, MinifluxEntryStatus.READ)
-                }.map { map(it) },
+                }.map { map(it, cached[it.id]) },
                 removed,
             )
             offset += page.entries.size
@@ -177,27 +211,43 @@ class WearSyncEngine(
         )
     }
 
-    private suspend fun push(client: MinifluxClient) {
-        dao.pendingMutations().groupBy { it.field to it.desiredValue }.forEach { (key, values) ->
-            values.map { it.entryId }.chunked(MinifluxClient.MUTATION_BATCH_SIZE).forEach { ids ->
-                if (key.first == "READ") client.setRead(ids, key.second) else client.setStarred(ids, key.second)
-                dao.acknowledgeMutations(ids, key.first, key.second)
+    private suspend fun push(client: MinifluxClient, actions: List<WearMutationEntity>) {
+        actions.groupBy { it.field to it.desiredValue }.forEach { (key, values) ->
+            values.chunked(MinifluxClient.MUTATION_BATCH_SIZE).forEach { batch ->
+                deliverBatch(batch, send = { rows ->
+                    val ids = rows.map { it.entryId }
+                    if (key.first == "READ") client.setRead(ids, key.second) else client.setStarred(ids, key.second)
+                    dao.acknowledgeMutations(ids, key.first, key.second)
+                }, reject = { row, error ->
+                    dao.recordMutationFailure(row.entryId, row.field, row.desiredValue, row.createdAt, serviceError(error))
+                })
             }
-        }
-        dao.pendingKarakeep().forEach { item ->
-            runCatching { client.saveToIntegration(item.entryId) }
-                .onSuccess { dao.acknowledgeKarakeep(item.entryId) }
-                .onFailure { error ->
-                    if (error is CancellationException) throw error
-                    dao.recordKarakeepFailure(item.entryId, serviceError(error))
-                    if (error is java.io.IOException || error is ApiException && error.kind == FailureKind.RETRYABLE) throw error
-                }
         }
     }
 
-    private suspend fun map(dto: EntryDto): WearEntryEntity {
-        val document = withContext(Dispatchers.Default) { WatchDocumentNormalizer.normalize(dto.content) }
-        return WearEntryEntity(
+    // Integration backoff must never stall the read/star queue or a feed pull.
+    internal suspend fun deliverIntegrations() {
+        val account = dao.account() ?: return
+        val items = dao.pendingKarakeep()
+        if (items.isEmpty()) return
+        val token = cipher.decrypt(WearTokenCipher.Encrypted(account.tokenCiphertext, account.tokenIv))
+        val client = clients(account.serverUrl, token)
+        for (item in items) {
+            try {
+                client.saveToIntegration(item.entryId)
+                dao.acknowledgeKarakeep(item.entryId)
+            } catch (error: ApiException) {
+                if (error.kind == FailureKind.RETRYABLE) throw error
+                dao.recordKarakeepFailure(item.entryId, serviceError(error))
+            }
+        }
+    }
+
+    private suspend fun map(dto: EntryDto, cached: String? = null): WearEntryEntity = withContext(Dispatchers.Default) {
+        val fingerprint = bodyFingerprint(dto.content)
+        // An empty body tells mergeRemoteEntries to preserve the cached document.
+        val document = if (cached == fingerprint) null else WatchDocumentNormalizer.normalize(dto.content)
+        WearEntryEntity(
             id = dto.id,
             feedId = dto.feedId,
             feedTitle = dto.feed?.title.orEmpty(),
@@ -206,9 +256,10 @@ class WearSyncEngine(
             author = dto.author,
             publishedAt = Instant.parse(dto.publishedAt).toEpochMilli(),
             changedAt = Instant.parse(dto.changedAt).toEpochMilli(),
-            blocksJson = if (document.blocks.isEmpty()) "" else json.encodeToString(document.blocks),
-            bodyBytes = document.byteSize,
-            bodyTruncated = document.truncated,
+            blocksJson = document?.blocksJson.orEmpty(),
+            bodyFingerprint = fingerprint,
+            bodyBytes = document?.byteSize ?: 0,
+            bodyTruncated = document?.truncated ?: false,
             bodyLastAccessedAt = null,
             read = dto.status == "read",
             starred = dto.starred,
@@ -239,40 +290,86 @@ class WearSyncScheduler(context: Context) {
     private val work = WorkManager.getInstance(appContext)
     // Observe periodic work as well as the foreground/action chain.
     internal val syncWork get() = combine(
+        work.getWorkInfosForUniqueWorkFlow(MANUAL),
         work.getWorkInfosForUniqueWorkFlow(SYNC),
         work.getWorkInfosForUniqueWorkFlow(PERIODIC),
-    ) { foreground, periodic -> foreground + periodic }
-    internal fun userSyncWork(id: UUID) = work.getWorkInfoByIdFlow(id)
+    ) { manual, foreground, periodic -> manual + foreground + periodic }
+    @Volatile private var lastUserRequest: Pair<UUID, Operation>? = null
+
+    internal fun userSyncWork(id: UUID) = flow<WorkInfo?> {
+        // Enqueue is asynchronous. Only interpret a missing row as cancellation
+        // after WorkManager has committed this request.
+        val pending = lastUserRequest?.takeIf { it.first == id }
+        try {
+            pending?.second?.await()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            emit(null)
+            return@flow
+        }
+        // KEEP may have coalesced this gesture with an earlier request.
+        val rows = work.getWorkInfosForUniqueWorkFlow(MANUAL).first()
+        val actual = rows.firstOrNull { it.id == id } ?: rows.firstOrNull { !it.state.isFinished }
+        emitAll(work.getWorkInfoByIdFlow(actual?.id ?: id))
+    }
     private val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
     private val periodicNetwork = Constraints.Builder()
         .setRequiredNetworkType(NetworkType.CONNECTED)
         .setRequiresBatteryNotLow(true)
         .build()
 
-    fun enqueueActionDelivery() {
+    fun enqueueIntegration(recover: Boolean = false) {
+        val request = OneTimeWorkRequestBuilder<WearIntegrationWorker>()
+            .setConstraints(network)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        // A tap during an in-flight POST needs a successor. Startup recovery only
+        // needs to replace missing work, never interrupt an existing retry.
+        val policy = if (recover) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.APPEND_OR_REPLACE
+        work.enqueueUniqueWork(INTEGRATION, policy, request)
+    }
+
+    internal suspend fun recoverActionDelivery() {
+        if (needsActionRecovery(work.getWorkInfosForUniqueWorkFlow(SYNC).first())) {
+            enqueueActionDelivery(recover = true)
+        }
+    }
+
+    fun enqueueActionDelivery(recover: Boolean = false) {
         val request = OneTimeWorkRequestBuilder<WearActionDebounceWorker>()
             .setInitialDelay(2, TimeUnit.SECONDS)
             .build()
-        work.enqueueUniqueWork(ACTION_DEBOUNCE, ExistingWorkPolicy.REPLACE, request)
+        val policy = if (recover) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE
+        work.enqueueUniqueWork(ACTION_DEBOUNCE, policy, request)
     }
 
-    internal fun enqueueActionWorker() = enqueue(WatchWorkIntent.ACTION_DELIVERY)
-    fun enqueueForeground() = enqueue(WatchWorkIntent.FOREGROUND)
-    fun enqueueUserSync() = enqueue(WatchWorkIntent.USER_SYNC)
-    fun enqueueBootstrap() = enqueue(WatchWorkIntent.BOOTSTRAP)
+    internal suspend fun enqueueActionWorker() {
+        // Keep the debounce job alive until its successor is durable.
+        enqueue(WatchWorkIntent.ACTION_DELIVERY).second.await()
+    }
 
-    private fun enqueue(intent: WatchWorkIntent): UUID {
+    fun enqueueForeground() = enqueue(WatchWorkIntent.FOREGROUND).first
+    fun enqueueUserSync() = enqueue(WatchWorkIntent.USER_SYNC).first
+    fun enqueueBootstrap() = enqueue(WatchWorkIntent.BOOTSTRAP).first
+
+    private fun enqueue(intent: WatchWorkIntent): Pair<UUID, Operation> {
         val request = OneTimeWorkRequestBuilder<WearSyncWorker>()
+            .addTag(intent.name)
             .setInputData(workDataOf("intent" to intent.name))
             .setConstraints(network)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
-        work.enqueueUniqueWork(SYNC, existingWorkPolicy(intent), request)
-        return request.id
+        val name = if (intent == WatchWorkIntent.USER_SYNC) MANUAL else SYNC
+        val operation = work.enqueueUniqueWork(name, existingWorkPolicy(intent), request)
+        val submission = request.id to operation
+        if (intent == WatchWorkIntent.USER_SYNC) lastUserRequest = submission
+        return submission
     }
 
     fun ensurePeriodic() {
         val request = PeriodicWorkRequestBuilder<WearSyncWorker>(6, TimeUnit.HOURS, 2, TimeUnit.HOURS)
+            .addTag(WatchWorkIntent.PERIODIC.name)
             .setInputData(workDataOf("intent" to WatchWorkIntent.PERIODIC.name))
             .setConstraints(periodicNetwork)
             .build()
@@ -280,12 +377,16 @@ class WearSyncScheduler(context: Context) {
     }
 
     fun cancelAll() {
+        work.cancelUniqueWork(MANUAL)
+        work.cancelUniqueWork(INTEGRATION)
         work.cancelUniqueWork(SYNC)
         work.cancelUniqueWork(ACTION_DEBOUNCE)
         work.cancelUniqueWork(PERIODIC)
     }
 
     suspend fun cancelAllAndAwait() {
+        work.cancelUniqueWork(MANUAL).await()
+        work.cancelUniqueWork(INTEGRATION).await()
         work.cancelUniqueWork(SYNC).await()
         work.cancelUniqueWork(ACTION_DEBOUNCE).await()
         work.cancelUniqueWork(PERIODIC).await()
@@ -296,9 +397,29 @@ class WearSyncScheduler(context: Context) {
     }
 
     companion object {
+        const val MANUAL = "brooklet-watch-manual"
+        const val INTEGRATION = "brooklet-watch-integration"
         const val SYNC = "brooklet-watch-sync"
         const val ACTION_DEBOUNCE = "brooklet-watch-action-debounce"
         const val PERIODIC = "brooklet-watch-periodic-6h"
+    }
+}
+
+class WearIntegrationWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = WearSyncCoordinator.integration {
+        try {
+            WearSyncEngine(WearDatabase.getInstance(applicationContext).dao(), WearTokenCipher())
+                .deliverIntegrations()
+            Result.success()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: java.io.IOException) {
+            Result.retry()
+        } catch (_: ApiException) {
+            Result.retry()
+        } catch (_: Exception) {
+            Result.failure()
+        }
     }
 }
 
@@ -341,6 +462,11 @@ class WearSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
 /** Serializes account replacement/deletion, worker sync, and direct body fetch. */
 object WearSyncCoordinator {
     private val mutex = Mutex()
+    private val integrationMutex = Mutex()
+
+    internal suspend fun <T> integration(block: suspend () -> T): T = integrationMutex.withLock { block() }
+
+    internal suspend fun <T> changeAccount(block: suspend () -> T): T = exclusive { integration(block) }
     private val completedPulls = MutableStateFlow(0L)
     internal val pullCompletions = completedPulls.asStateFlow()
     internal fun pullCompleted() { completedPulls.value += 1 }

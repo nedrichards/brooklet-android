@@ -1,4 +1,65 @@
 <resources>
     <string name="app_name">Brooklet</string>
     <string name="tile_name">Brooklet Inbox</string>
+    <string name="open_menu">Open Brooklet menu</string>
+    <string name="recent">Recently read</string>
+    <string name="no_recent">No articles opened in the last day</string>
+    <string name="pending">Pending actions</string>
+    <string name="failed_actions">Review failed actions</string>
+    <string name="no_pending">Nothing pending</string>
+    <string name="queued">Sync queued</string>
+    <string name="sync_now">Sync now</string>
+    <string name="settings">Settings</string>
+    <string name="reconnect">Reconnect using phone</string>
+    <string name="retry">Try again</string>
+    <string name="waiting">%1$s · Queued</string>
+    <string name="failed">%1$s · Failed</string>
+    <string name="loading">Opening Inbox…</string>
+    <string name="first_sync">Getting your articles…</string>
+    <string name="load_error">Couldn’t get articles</string>
+    <string name="caught_up">All caught up</string>
+    <string name="no_cache">No offline articles</string>
+    <string name="online_only">Online only</string>
+    <string name="hide_links">Hide links</string>
+    <string name="inbox">Inbox</string>
+    <string name="open_phone">Open on phone</string>
+    <plurals name="links">
+        <item quantity="one">%d link</item>
+        <item quantity="other">%d links</item>
+    </plurals>
+    <plurals name="unread">
+        <item quantity="one">%d unread</item>
+        <item quantity="other">%d unread</item>
+    </plurals>
+    <string name="setup_short">Set up</string>
+    <string name="offline_count">%d · Offline</string>
+    <string name="article_loading">Opening article…</string>
+    <string name="continue_phone">Continue on phone</string>
+    <string name="keep_unread">Keep unread</string>
+    <string name="kept_unread">Kept unread</string>
+    <string name="save">Save</string>
+    <string name="unsave">Unsave</string>
+    <string name="unavailable">This article is no longer available</string>
+    <string name="keep_info">This article will stay in your Inbox</string>
+    <string name="sent">Sent to Karakeep</string>
+    <string name="retry_send">Retry Karakeep</string>
+    <string name="send">Send to Karakeep</string>
+    <string name="sending">Queued for Karakeep</string>
+    <string name="syncing">Syncing…</string>
+    <string name="watch">Watch</string>
+    <string name="disconnect">Disconnect watch</string>
+    <string name="disconnect_question">Disconnect watch?</string>
+    <string name="remove_data">Removes Brooklet data from this watch</string>
+    <string name="confirm_disconnect">Disconnect and delete data</string>
+    <string name="undo">Undo mark read</string>
+    <string name="restoring">Restoring…</string>
+    <string name="read">Read</string>
+    <string name="mark_read">Mark read</string>
+    <string name="saved">Saved</string>
+    <plurals name="pending_count">
+        <item quantity="one">%d pending action</item>
+        <item quantity="other">%d pending actions</item>
+    </plurals>
+    <string name="queued_count">%d · Queued</string>
+    <string name="running_count">%d · Syncing…</string>
 </resources>

@@ -20,14 +20,19 @@ class BrookletWearApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         applicationScope.launch {
-            if (database.dao().account() != null) scheduler.ensurePeriodic()
+            val dao = database.dao()
+            if (dao.account() != null) {
+                scheduler.ensurePeriodic()
+                if (dao.pendingMutations().readyForDelivery().isNotEmpty()) scheduler.recoverActionDelivery()
+                if (dao.pendingKarakeep().isNotEmpty()) scheduler.enqueueIntegration(recover = true)
+            }
         }
     }
 
     suspend fun disconnectAndDeleteWatchData() = withContext(NonCancellable + Dispatchers.IO) {
         provisioning.disconnect {
             scheduler.cancelAllAndAwait()
-            WearSyncCoordinator.exclusive {
+            WearSyncCoordinator.changeAccount {
                 database.dao().disconnectAndDeleteAll()
                 WearTokenCipher().deleteKey()
             }

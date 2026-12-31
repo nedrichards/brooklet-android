@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -54,6 +56,20 @@ import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.sin
 
+internal val LocalHeaderEnabled = compositionLocalOf { true }
+
+/** Release the visual hold independently from the lifetime of durable sync work. */
+@Composable
+internal fun RefreshTimeout(requestId: String?, atTop: Boolean, onRelease: () -> Unit) {
+    val release by rememberUpdatedState(onRelease)
+    LaunchedEffect(requestId, atTop) {
+        if (requestId != null) {
+            if (atTop) delay(3_000)
+            release()
+        }
+    }
+}
+
 /** Inbox-only preview handling leaves native rotary scrolling and focus ownership with the list. */
 @Composable
 internal fun InboxRefreshLayout(
@@ -63,6 +79,7 @@ internal fun InboxRefreshLayout(
     newCount: Int,
     message: String?,
     canRefresh: Boolean = true,
+    canOpenHeader: Boolean = true,
     onRefresh: () -> Unit,
     onShowNew: () -> Unit,
     content: @Composable (Modifier, String?) -> Unit,
@@ -85,6 +102,12 @@ internal fun InboxRefreshLayout(
     }
     LaunchedEffect(refreshing, committed) {
         if (refreshing) committed = false
+    }
+    LaunchedEffect(committed) {
+        if (committed) {
+            delay(1_000)
+            committed = false
+        }
     }
     val holding = committed || refreshing
     val atTop = !state.canScrollBackward
@@ -143,7 +166,10 @@ internal fun InboxRefreshLayout(
             enabled
         })
     }) {
-        content(Modifier.graphicsLayer { translationY = with(density) { displacement.dp.toPx() } }, status)
+        CompositionLocalProvider(LocalHeaderEnabled provides
+            (!holding && pull.distance == 0f && displacement == 0f && canOpenHeader && !state.isScrollInProgress)) {
+            content(Modifier.graphicsLayer { translationY = with(density) { displacement.dp.toPx() } }, status)
+        }
         // Keep one indicator node for the entire Inbox lifetime. Visibility and motion change;
         // the winding pose survives ready -> requested -> queued -> running -> settling.
         BrookRipple(

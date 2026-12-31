@@ -55,6 +55,12 @@ internal fun shouldUseEmbeddedDevelopmentCredentials(
     token: String,
 ): Boolean = isDebug && serverUrl.isNotBlank() && token.isNotBlank()
 
+internal class ReconnectSession {
+    @Volatile private var active = true
+    fun cancel() { active = false }
+    fun requireActive() = check(active) { "Reconnect cancelled" }
+}
+
 class WatchProvisioningManager(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
     private val preferences = context.getSharedPreferences("wear_setup", Context.MODE_PRIVATE)
@@ -75,10 +81,14 @@ class WatchProvisioningManager(private val context: Context) {
         }
     }
 
-    suspend fun beginSetup() {
+    private var reconnectSession: ReconnectSession? = null
+
+    internal suspend fun beginSetup(session: ReconnectSession? = null) {
         _state.value = WatchSetupState(requesting = true)
         withContext(Dispatchers.IO) {
             provisioningMutex.withLock {
+                session?.requireActive()
+                reconnectSession = session
                 preferences.edit { clear() }
                 if (shouldUseEmbeddedDevelopmentCredentials(BuildConfig.DEBUG, BuildConfig.DEV_MINIFLUX_URL, BuildConfig.DEV_MINIFLUX_TOKEN)) {
                     provisionDevelopmentAccount()
@@ -233,21 +243,38 @@ class WatchProvisioningManager(private val context: Context) {
             WearAccountGenerationDecision.REJECT_STALE -> throw StaleWearAccountGenerationException()
             WearAccountGenerationDecision.REPLACE -> Unit
         }
+        // A persisted nonce alone must never authorize replacement after leaving the screen
+        // or after process death. First setup does not require a reconnect session.
+        val session = if (current != null) checkNotNull(reconnectSession) else null
+        session?.requireActive()
         val identity = MinifluxClient(serverUrl, token).validate()
-        app.scheduler.cancelAllAndAwait()
-        WearSyncCoordinator.exclusive {
-            val encrypted = WearTokenCipher().encrypt(token)
-            app.database.dao().replaceAccountAndData(
-                WearAccountEntity(
-                    serverUrl = serverUrl.trim().trimEnd('/'),
-                    username = identity.user.username,
-                    tokenCiphertext = encrypted.ciphertext,
-                    tokenIv = encrypted.iv,
-                    serverVersion = identity.version.version,
-                    accountGeneration = accountGeneration,
-                    createdAt = System.currentTimeMillis(),
-                ),
-            )
+        session?.requireActive()
+        try {
+            app.scheduler.cancelAllAndAwait()
+            WearSyncCoordinator.changeAccount {
+                val encrypted = WearTokenCipher().encrypt(token)
+                session?.requireActive()
+                app.database.dao().replaceAccountAndData(
+                    WearAccountEntity(
+                        serverUrl = serverUrl.trim().trimEnd('/'),
+                        username = identity.user.username,
+                        tokenCiphertext = encrypted.ciphertext,
+                        tokenIv = encrypted.iv,
+                        serverVersion = identity.version.version,
+                        accountGeneration = accountGeneration,
+                        createdAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        } catch (error: Throwable) {
+            // Cancellation can race validation while the old account is still installed.
+            // Its durable queue and periodic pull must not be stranded.
+            if (current != null) {
+                app.scheduler.ensurePeriodic()
+                app.scheduler.enqueueActionDelivery()
+                app.scheduler.enqueueIntegration(recover = true)
+            }
+            throw error
         }
         app.scheduler.ensurePeriodic()
         app.scheduler.requestTileUpdate()

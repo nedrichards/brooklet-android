@@ -87,15 +87,32 @@ After that one-time credential transfer, the watch syncs directly with the
 configured Miniflux HTTPS server; the phone does not relay article caches or
 reading actions.
 
+Tap the Brooklet heading for Recently read, Sync now and Settings.
+Settings shows the last successful sync and offers Try again after a failed
+sync, or Reconnect using phone if the watch needs new credentials.
+Recently read shows the last ten articles opened on the watch in the past
+day. Swipe a card to save it or mark it read. A full swipe marks it read
+and offers Undo. In the reader, expand a paragraph’s links to open one on
+your phone. Keep unread is at the end of the article.
+
 In the watch Inbox, turn the crown back past the top until “Ready to refresh”.
 Refresh starts when the crown stops; turning forward before then cancels it.
-A flowing ripple accompanies an explicit refresh. The Inbox holds its position
-through queued and running work, then shows the completed result with one
-settling movement. Further down, a new-articles button returns you to the latest
-without interrupting your current position.
+A flowing ripple accompanies an explicit refresh. The list settles after
+three seconds or when you scroll away, even if the watch is still waiting
+for a connection. Sync continues in the background. Further down, a
+new-articles button returns you to the latest without interrupting your
+current position. The unread count stays visible while a refresh waits.
+The crown and menu share the same refresh, so repeated gestures won’t
+restart it.
 Offline background checks stay quiet. System Reduce motion disables the ripple
-and arrival movement, and Sync & settings remains available without using the
-crown gesture.
+and arrival movement. Sync now works without the crown gesture.
+
+Pending actions shows the change you asked for, such as Keep unread or
+Unsave. Opening a story from here leaves its read status alone. You can
+retry rejected actions. Karakeep delivery retries independently of feed sync.
+An action rejected by the server stays on the watch until you retry it or
+replace it with a new choice. Leaving the reconnect screen cancels its
+approval request. Approving a reconnect replaces the local cache and queue.
 
 When both `brooklet.devMinifluxUrl` and `brooklet.devMinifluxToken` are present
 in the ignored `local.properties`, the debug Wear build embeds those same local

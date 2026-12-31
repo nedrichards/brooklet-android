@@ -7,6 +7,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class InboxRefreshStateTest {
+    @Test fun `settings only offers recovery for failed syncs`() {
+        for (phase in listOf(null, "COMPLETE", "PULLING_ENTRIES")) {
+            assertEquals(null, syncRecoveryLabel(phase, false, false))
+        }
+        assertEquals(R.string.retry, syncRecoveryLabel("ERROR", false, false))
+        assertEquals(null, syncRecoveryLabel("ERROR", true, false))
+        assertEquals(null, syncRecoveryLabel("ERROR", false, true))
+        assertEquals(R.string.reconnect, syncRecoveryLabel("RECONNECT_REQUIRED", false, true))
+    }
+
     @Test fun `ripple carries its drawn pose through release spin and retry without restarting`() {
         val pose = RipplePose()
         val ready = pose.rotation(1f, armed = true, spinning = false, tick = 90f)

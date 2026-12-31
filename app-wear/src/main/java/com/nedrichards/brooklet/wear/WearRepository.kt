@@ -1,6 +1,7 @@
 package com.nedrichards.brooklet.wear
 
 import com.nedrichards.brooklet.model.DocumentBlock
+import com.nedrichards.brooklet.wear.data.WatchAction
 import com.nedrichards.brooklet.wear.data.WearDao
 import com.nedrichards.brooklet.wear.data.WearEntryEntity
 import com.nedrichards.brooklet.wear.data.WearReaderPositionEntity
@@ -11,7 +12,20 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 
-internal data class WearArticle(val entry: WearEntryEntity?, val blocks: List<DocumentBlock>)
+// Access timestamps and cache bookkeeping change on every open. Keep them out
+// of the reader's state so touching a body does not recompose the article.
+internal data class ReaderEntry(
+    val title: String,
+    val url: String,
+    val bodyBytes: Int,
+    val bodyTruncated: Boolean,
+    val read: Boolean,
+    val starred: Boolean,
+)
+
+internal fun WearEntryEntity.readerEntry() = ReaderEntry(title, url, bodyBytes, bodyTruncated, read, starred)
+
+internal data class WearArticle(val entry: ReaderEntry?, val blocks: List<DocumentBlock>)
 
 class WearRepository(
     private val dao: WearDao,
@@ -20,7 +34,16 @@ class WearRepository(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     val hasAccount = dao.observeAccount().map { it != null }.distinctUntilChanged()
-    val inbox = dao.observeInbox()
+    val inbox = dao.observeInbox().distinctUntilChanged()
+    val actions = dao.actions().distinctUntilChanged()
+    fun recent() = dao.recent(clock() - com.nedrichards.brooklet.model.WatchCachePolicy().recentReadLifetimeMillis)
+
+    suspend fun retry(action: WatchAction) {
+        if (action.field == "KARAKEEP") return sendToKarakeep(action.entryId)
+        dao.retryMutation(action.entryId, action.field)
+        scheduler.enqueueActionDelivery()
+    }
+
     val unreadCount = dao.observeUnreadCount()
     val syncState = dao.observeSyncState()
     val bodyBytes = dao.observeBodyBytes()
@@ -34,9 +57,9 @@ class WearRepository(
                 previousBody = entry?.blocksJson
                 decoded = blocks(previousBody.orEmpty())
             }
-            emit(WearArticle(entry, decoded))
+            emit(WearArticle(entry?.readerEntry(), decoded))
         }
-    }.flowOn(Dispatchers.Default)
+    }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
     fun karakeep(entryId: Long) = dao.observeKarakeep(entryId)
     suspend fun readerPosition(entryId: Long) = dao.readerPosition(entryId)
@@ -44,8 +67,8 @@ class WearRepository(
     private fun blocks(value: String): List<DocumentBlock> = if (value.isBlank()) emptyList() else
         runCatching { json.decodeFromString<List<DocumentBlock>>(value) }.getOrDefault(emptyList())
 
-    suspend fun setRead(id: Long, read: Boolean) {
-        dao.setRead(id, read, clock())
+    suspend fun setRead(id: Long, read: Boolean, undoUntil: Long? = null) {
+        dao.setRead(id, read, clock(), undoUntil)
         scheduler.requestTileUpdate()
         scheduler.enqueueActionDelivery()
     }
@@ -58,8 +81,7 @@ class WearRepository(
 
     suspend fun sendToKarakeep(id: Long) {
         dao.queueKarakeep(id, clock())
-        scheduler.requestTileUpdate()
-        scheduler.enqueueActionDelivery()
+        scheduler.enqueueIntegration()
     }
 
     suspend fun touchBody(id: Long) = dao.touchBody(id, clock())

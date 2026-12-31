@@ -1,6 +1,5 @@
 package com.nedrichards.brooklet.wear
 
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -9,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -17,12 +17,10 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performRotaryScrollInput
 import androidx.wear.compose.foundation.LocalReduceMotion
-import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TitleCard
 import kotlinx.coroutines.CoroutineStart
@@ -39,6 +37,7 @@ import org.junit.Test
 
 class InboxRefreshLayoutTest {
     @get:Rule val compose = createComposeRule()
+    private var menus = 0
     private var refreshes = 0
     private var acknowledgeRefreshImmediately = true
     private var arrivals = 0
@@ -66,25 +65,51 @@ class InboxRefreshLayoutTest {
                         },
                         onShowNew = { arrivals++ },
                     ) { modifier, status ->
-                        ScreenScaffold(scrollState = listState) { padding ->
-                            TransformingLazyColumn(
-                                state = listState,
-                                contentPadding = padding,
-                                overscrollEffect = null,
-                                modifier = modifier.fillMaxSize().testTag("inbox"),
-                            ) {
-                                item(key = "header") {
-                                    InboxHeader(12, status)
-                                }
-                                items(12, key = { "entry-$it" }) { index ->
-                                    TitleCard(onClick = {}, title = { Text("Article $index") }) { Text("A walk beside the river") }
-                                }
+                        WearList(
+                            listState = listState,
+                            overscrollEffect = null,
+                            modifier = modifier.testTag("inbox"),
+                        ) {
+                            item(key = "header") {
+                                InboxHeader(12, status) { menus++ }
+                            }
+                            items(12, key = { "entry-$it" }) { index ->
+                                TitleCard(onClick = {}, title = { Text("Article $index") }) { Text("A walk beside the river") }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    @Test fun offlineHoldExpiresWithoutStartingAnotherRequest() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            RefreshTimeout(if (refreshing.value) "queued" else null, true) { refreshing.value = false }
+            Inbox()
+        }
+        compose.runOnIdle { refreshing.value = true }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Refresh queued").assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(3_000)
+        compose.onNodeWithText("Refresh queued").assertDoesNotExist()
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNodeWithText("Brooklet").performClick()
+        assertEquals(1, menus)
+        assertEquals(0, refreshes)
+    }
+
+    @Test fun headerOpensMenuOnlyWhenTheRefreshHasSettled() {
+        compose.setContent { Inbox() }
+        compose.onNodeWithText("Brooklet").performClick()
+        assertEquals(1, menus)
+        compose.runOnIdle { refreshing.value = true }
+        compose.onNodeWithText("Brooklet").assertIsNotEnabled()
+        compose.runOnIdle { refreshing.value = false }
+        compose.waitForIdle()
+        compose.onNodeWithText("Brooklet").performClick()
+        assertEquals(2, menus)
     }
 
     @Test fun crownPullCommitsOnceAfterPausingAndQueuedWorkDoesNotSpin() {

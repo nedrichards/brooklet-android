@@ -44,7 +44,8 @@ internal data class InboxArrival(
         val byId = latest.associateBy { it.id }
         return displayedIds.orEmpty().mapNotNull(byId::get)
     }
-    val newIds: Set<Long> get() = availableIds.intersect(latest.map { it.id }.toSet()) - displayedIds.orEmpty().toSet()
+    val newIds: Set<Long> = if (availableIds.isEmpty()) emptySet() else
+        availableIds.intersect(latest.map { it.id }.toSet()) - displayedIds.orEmpty().toSet()
 
     fun receive(snapshot: List<WearEntrySummary>, holdRemovals: Boolean = false): InboxArrival = copy(
         latest = if (holdRemovals) {
