@@ -57,6 +57,7 @@ include(
     ":core-testing",
     ":core-wear-data",
     ":baseline-profile",
+    ":wear-baseline-profile",
 )
 
 project(":app-phone").projectDir = file("app")

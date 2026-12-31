@@ -2,6 +2,7 @@ import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
+    alias(libs.plugins.androidx.baselineprofile)
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.kotlin.serialization)
 }
@@ -55,10 +56,18 @@ android {
     packaging.resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
 }
 
+androidComponents {
+    onVariants(selector().withBuildType("nonMinifiedRelease")) { variant ->
+        variant.applicationId.set("com.nedrichards.brooklet.profile")
+        variant.sources.manifests.addStaticManifestFile("src/nonMinifiedRelease/ProfileManifest.xml")
+    }
+}
+
 kotlin { jvmToolchain(25) }
 
 dependencies {
     coreLibraryDesugaring(libs.desugar.jdk.libs)
+    baselineProfile(project(":wear-baseline-profile"))
     implementation(project(":core-model"))
     implementation(project(":core-network"))
     implementation(project(":core-wear-data"))
