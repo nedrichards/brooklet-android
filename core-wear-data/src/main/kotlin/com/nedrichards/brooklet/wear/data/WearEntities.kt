@@ -40,6 +40,8 @@ data class WearEntryEntity(
     val starred: Boolean,
     val readingMinutes: Int,
     val lastOpenedAt: Long?,
+    val undoUntil: Long? = null,
+    val bodyFingerprint: String? = null,
 )
 
 @Entity(tableName = "wear_mutations", primaryKeys = ["entryId", "field"], indices = [Index("createdAt")])

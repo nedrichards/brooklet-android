@@ -121,6 +121,7 @@ data class WatchDocument(
     val blocks: List<DocumentBlock>,
     val byteSize: Int,
     val truncated: Boolean,
+    val blocksJson: String,
 )
 
 object WatchDocumentNormalizer {
@@ -145,17 +146,21 @@ object WatchDocumentNormalizer {
             }
         }
         val retained = ArrayList<DocumentBlock>(normalized.size)
+        val encoded = StringBuilder()
         var bytes = 0
         for (block in normalized) {
-            val blockBytes = json.encodeToString(block).encodeToByteArray().size
+            val text = json.encodeToString(block)
+            val blockBytes = text.encodeToByteArray().size
             // blocksJson stores a JSON array, so account for its brackets and
             // separators rather than only the individually encoded blocks.
             val candidateBytes = if (retained.isEmpty()) blockBytes + 2 else bytes + blockBytes + 1
             if (candidateBytes > maxBytes) break
+            encoded.append(if (retained.isEmpty()) "[" else ",").append(text)
             retained += block
             bytes = candidateBytes
         }
-        return WatchDocument(retained, bytes, retained.size < normalized.size)
+        if (retained.isNotEmpty()) encoded.append("]")
+        return WatchDocument(retained, bytes, retained.size < normalized.size, encoded.toString())
     }
 
     fun encodedSize(blocks: List<DocumentBlock>): Int =

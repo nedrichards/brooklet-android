@@ -92,6 +92,77 @@ class WearDaoTest {
         assertEquals("SAVED", requireNotNull(dao.observeKarakeep(1).first()).state)
     }
 
+    @Test fun failedActionsStayProtectedUntilExplicitRetry() = runBlocking {
+        dao.upsertEntries(listOf(entry(1), entry(2)))
+        dao.setRead(1, true, 10)
+        dao.recordMutationFailure(1, "READ", true, 10, "Rejected")
+        dao.queueKarakeep(2, 20)
+        dao.recordKarakeepFailure(2, "Rejected")
+        assertTrue(dao.pendingKarakeep().isEmpty())
+        assertEquals(2, dao.actions().first().count { it.failed })
+        dao.mergeRemotePage(emptyList(), listOf(1, 2))
+        dao.retryMutation(1, "READ")
+        dao.queueKarakeep(2, 30)
+        assertEquals(2, dao.actions().first().count { !it.failed })
+        dao.acknowledgeKarakeep(2)
+        dao.queueKarakeep(2, 40)
+        assertTrue(dao.pendingKarakeep().isEmpty())
+        dao.setRead(1, false, 50)
+        dao.recordMutationFailure(1, "READ", true, 10, "Stale")
+        assertNull(dao.pendingMutations().single().lastError)
+    }
+
+    @Test fun unchangedContentReusesCachedBodyUntilEviction() = runBlocking {
+        dao.upsertEntries(listOf(entry(1).copy(bodyFingerprint = "same")))
+        assertEquals("same", dao.cachedBodies(listOf(1L)).single().bodyFingerprint)
+        dao.mergeRemoteEntries(listOf(entry(1, bodyBytes = 0).copy(blocksJson = "", starred = true)))
+        assertEquals(4, dao.entry(1)?.bodyBytes)
+        assertTrue(requireNotNull(dao.entry(1)).starred)
+        dao.enforceCachePolicy(WatchCachePolicy(maxBodyBytes = 1), 200)
+        assertTrue(dao.cachedBodies(listOf(1L)).isEmpty())
+    }
+
+    @Test fun acknowledgedSwipeSurvivesMergeAndPruningUntilUndoExpires() = runBlocking {
+        dao.upsertEntries(listOf(entry(1), entry(2)))
+        for (id in listOf(1L, 2L)) dao.setRead(id, true, 10, undoUntil = 100)
+        dao.acknowledgeMutations(listOf(1, 2), "READ", true)
+        dao.mergeRemoteEntries(listOf(entry(1, read = true), entry(2, read = true)))
+        val policy = WatchCachePolicy(maxBodyBytes = 1)
+        dao.enforceCachePolicy(policy, 99)
+        assertEquals(4, dao.entry(1)?.bodyBytes)
+        dao.setRead(1, false, 99)
+        dao.enforceCachePolicy(policy, 101)
+        assertEquals(false, dao.entry(1)?.read)
+        assertNull(dao.entry(2))
+    }
+
+    @Test fun tenOfflineReadsCoalesceAndSurviveCachePressure() = runBlocking {
+        val ids = (1L..10L).toList()
+        dao.upsertEntries(ids.map { entry(it, bodyBytes = 80) })
+        ids.forEach {
+            dao.touchBody(it, 100 + it)
+            dao.setRead(it, true, 100 + it)
+        }
+        dao.setRead(10, false, 150)
+        dao.setRead(10, true, 151)
+        dao.enforceCachePolicy(WatchCachePolicy(maxBodyBytes = 100), 200)
+        assertEquals(ids.reversed(), dao.recent(100).first().map { it.id })
+        assertEquals(10, dao.pendingMutations().size)
+        assertEquals(800L, dao.bodyBytes())
+        dao.acknowledgeMutations(ids, "READ", true)
+        dao.enforceCachePolicy(WatchCachePolicy(maxBodyBytes = 100), 201)
+        assertTrue(dao.bodyBytes() <= 100L)
+        assertTrue(dao.actions().first().isEmpty())
+    }
+
+    @Test fun recentlyReadUsesReaderVisitsNotSwipes() = runBlocking {
+        dao.upsertEntries(listOf(entry(1), entry(2), entry(3)))
+        dao.setRead(1, true, 30)
+        dao.touchBody(2, 20)
+        dao.touchBody(3, 10)
+        assertEquals(listOf(2L), dao.recent(15).first().map { it.id })
+    }
+
     @Test fun removedRemoteEntriesAreDeletedUnlessLocalIntentProtectsThem() = runBlocking {
         dao.upsertEntries(listOf(entry(1), entry(2), entry(3)))
         dao.setRead(2, true, 100)

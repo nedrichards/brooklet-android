@@ -7,6 +7,10 @@ import androidx.room.Upsert
 import com.nedrichards.brooklet.model.WatchCachePolicy
 import kotlinx.coroutines.flow.Flow
 
+data class WatchAction(val entryId: Long, val title: String, val field: String, val failed: Boolean, val desiredValue: Boolean)
+
+data class CachedBody(val id: Long, val bodyFingerprint: String)
+
 data class WearBodySize(val id: Long, val bodyBytes: Int)
 
 @Dao
@@ -41,19 +45,42 @@ abstract class WearDao {
     @Query("SELECT * FROM wear_entries WHERE id = :entryId LIMIT 1") abstract fun observeEntry(entryId: Long): Flow<WearEntryEntity?>
     @Query("SELECT * FROM wear_entries WHERE id = :entryId LIMIT 1") abstract suspend fun entry(entryId: Long): WearEntryEntity?
     @Query("SELECT * FROM wear_reader_positions WHERE entryId = :entryId LIMIT 1") abstract suspend fun readerPosition(entryId: Long): WearReaderPositionEntity?
+    @Query("SELECT id, bodyFingerprint FROM wear_entries WHERE id IN (:ids) AND bodyBytes > 0 AND bodyFingerprint IS NOT NULL")
+    abstract suspend fun cachedBodies(ids: List<Long>): List<CachedBody>
+
     @Query("SELECT * FROM wear_entries WHERE id IN (:entryIds)") protected abstract suspend fun entriesById(entryIds: List<Long>): List<WearEntryEntity>
     @Query("SELECT * FROM wear_mutations ORDER BY createdAt") abstract suspend fun pendingMutations(): List<WearMutationEntity>
-    @Query("SELECT * FROM wear_karakeep WHERE entryId = :entryId LIMIT 1") abstract fun observeKarakeep(entryId: Long): Flow<WearKarakeepEntity?>
-    @Query("SELECT * FROM wear_karakeep WHERE state != 'SAVED' ORDER BY createdAt") abstract suspend fun pendingKarakeep(): List<WearKarakeepEntity>
+    @Query("""
+        SELECT id, feedTitle, title, publishedAt, read, starred, bodyBytes > 0 AS hasBody
+        FROM wear_entries WHERE lastOpenedAt IS NOT NULL AND lastOpenedAt >= :since
+        ORDER BY lastOpenedAt DESC LIMIT 10
+    """)
+    abstract fun recent(since: Long): Flow<List<WearEntrySummary>>
 
-    @Query("UPDATE wear_entries SET read = :read, lastOpenedAt = CASE WHEN :read THEN :now ELSE lastOpenedAt END WHERE id = :entryId")
-    protected abstract suspend fun updateRead(entryId: Long, read: Boolean, now: Long): Int
+    @Query("""
+        SELECT m.entryId, e.title, m.field, m.lastError IS NOT NULL AS failed, m.desiredValue
+        FROM wear_mutations m JOIN wear_entries e ON m.entryId = e.id
+        UNION ALL
+        SELECT k.entryId, e.title, 'KARAKEEP', k.state = 'NEEDS_ATTENTION', 1
+        FROM wear_karakeep k JOIN wear_entries e ON k.entryId = e.id WHERE k.state != 'SAVED'
+        ORDER BY failed DESC
+    """)
+    abstract fun actions(): Flow<List<WatchAction>>
+
+    @Query("UPDATE wear_mutations SET lastError = NULL WHERE entryId = :id AND field = :field")
+    abstract suspend fun retryMutation(id: Long, field: String)
+
+    @Query("SELECT * FROM wear_karakeep WHERE entryId = :entryId LIMIT 1") abstract fun observeKarakeep(entryId: Long): Flow<WearKarakeepEntity?>
+    @Query("SELECT * FROM wear_karakeep WHERE state = 'QUEUED' ORDER BY createdAt") abstract suspend fun pendingKarakeep(): List<WearKarakeepEntity>
+
+    @Query("UPDATE wear_entries SET read = :read, undoUntil = :undoUntil WHERE id = :entryId")
+    protected abstract suspend fun updateRead(entryId: Long, read: Boolean, undoUntil: Long?): Int
     @Query("UPDATE wear_entries SET starred = :starred WHERE id = :entryId") protected abstract suspend fun updateStarred(entryId: Long, starred: Boolean): Int
     @Query("UPDATE wear_entries SET bodyLastAccessedAt = :now, lastOpenedAt = :now WHERE id = :entryId") abstract suspend fun touchBody(entryId: Long, now: Long)
 
     @Transaction
-    open suspend fun setRead(entryId: Long, read: Boolean, now: Long) {
-        if (updateRead(entryId, read, now) == 1) upsertMutation(WearMutationEntity(entryId, "READ", read, now))
+    open suspend fun setRead(entryId: Long, read: Boolean, now: Long, undoUntil: Long? = null) {
+        if (updateRead(entryId, read, undoUntil) == 1) upsertMutation(WearMutationEntity(entryId, "READ", read, now))
     }
 
     @Transaction
@@ -63,8 +90,11 @@ abstract class WearDao {
 
     @Transaction
     open suspend fun queueKarakeep(entryId: Long, now: Long) {
-        if (entry(entryId) != null) upsertKarakeep(WearKarakeepEntity(entryId, "QUEUED", now))
+        if (entry(entryId) != null && canQueue(entryId)) upsertKarakeep(WearKarakeepEntity(entryId, "QUEUED", now))
     }
+
+    @Query("SELECT NOT EXISTS(SELECT 1 FROM wear_karakeep WHERE entryId = :id AND state != 'NEEDS_ATTENTION')")
+    protected abstract suspend fun canQueue(id: Long): Boolean
 
     /** Incoming server state cannot overwrite a durable, unacknowledged local intent. */
     @Transaction
@@ -83,6 +113,8 @@ abstract class WearDao {
                 bodyTruncated = if (incoming.blocksJson.isEmpty()) existing?.bodyTruncated ?: false else incoming.bodyTruncated,
                 bodyLastAccessedAt = existing?.bodyLastAccessedAt ?: incoming.bodyLastAccessedAt,
                 lastOpenedAt = existing?.lastOpenedAt,
+                undoUntil = existing?.undoUntil,
+                bodyFingerprint = if (incoming.blocksJson.isEmpty()) existing?.bodyFingerprint else incoming.bodyFingerprint,
             ).takeUnless { it == existing }
         }
         if (changes.isNotEmpty()) upsertEntries(changes)
@@ -107,35 +139,35 @@ abstract class WearDao {
 
     @Query("DELETE FROM wear_mutations WHERE entryId IN (:entryIds) AND field = :field AND desiredValue = :desiredValue")
     abstract suspend fun acknowledgeMutations(entryIds: List<Long>, field: String, desiredValue: Boolean)
-    @Query("UPDATE wear_mutations SET attemptCount = attemptCount + 1, lastError = :message WHERE entryId = :entryId AND field = :field")
-    abstract suspend fun recordMutationFailure(entryId: Long, field: String, message: String)
+    @Query("UPDATE wear_mutations SET attemptCount = attemptCount + 1, lastError = :message WHERE entryId = :entryId AND field = :field AND desiredValue = :desired AND createdAt = :created")
+    abstract suspend fun recordMutationFailure(entryId: Long, field: String, desired: Boolean, created: Long, message: String)
     @Query("UPDATE wear_karakeep SET state = 'SAVED', lastError = NULL WHERE entryId = :entryId") abstract suspend fun acknowledgeKarakeep(entryId: Long)
     @Query("UPDATE wear_karakeep SET attemptCount = attemptCount + 1, state = 'NEEDS_ATTENTION', lastError = :message WHERE entryId = :entryId")
     abstract suspend fun recordKarakeepFailure(entryId: Long, message: String)
 
-    @Query("SELECT id, bodyBytes FROM wear_entries WHERE bodyBytes > 0 AND id != :activeEntryId AND NOT EXISTS (SELECT 1 FROM wear_mutations m WHERE m.entryId = wear_entries.id) AND NOT EXISTS (SELECT 1 FROM wear_karakeep k WHERE k.entryId = wear_entries.id AND k.state != 'SAVED') ORDER BY COALESCE(bodyLastAccessedAt, 0), publishedAt")
-    protected abstract suspend fun evictableBodies(activeEntryId: Long): List<WearBodySize>
-    @Query("UPDATE wear_entries SET blocksJson = '', bodyBytes = 0, bodyTruncated = 0, bodyLastAccessedAt = NULL WHERE id = :entryId")
+    @Query("SELECT id, bodyBytes FROM wear_entries WHERE bodyBytes > 0 AND id != :activeEntryId AND (undoUntil IS NULL OR undoUntil <= :now) AND NOT EXISTS (SELECT 1 FROM wear_mutations m WHERE m.entryId = wear_entries.id) AND NOT EXISTS (SELECT 1 FROM wear_karakeep k WHERE k.entryId = wear_entries.id AND k.state != 'SAVED') ORDER BY COALESCE(bodyLastAccessedAt, 0), publishedAt")
+    protected abstract suspend fun evictableBodies(activeEntryId: Long, now: Long): List<WearBodySize>
+    @Query("UPDATE wear_entries SET blocksJson = '', bodyBytes = 0, bodyTruncated = 0, bodyLastAccessedAt = NULL, bodyFingerprint = NULL WHERE id = :entryId")
     protected abstract suspend fun evictBody(entryId: Long)
-    @Query("DELETE FROM wear_entries WHERE read = 0 AND id NOT IN (SELECT id FROM wear_entries WHERE read = 0 ORDER BY publishedAt DESC LIMIT :keep) AND id != :activeEntryId AND NOT EXISTS (SELECT 1 FROM wear_mutations m WHERE m.entryId = wear_entries.id) AND NOT EXISTS (SELECT 1 FROM wear_karakeep k WHERE k.entryId = wear_entries.id AND k.state != 'SAVED')")
-    protected abstract suspend fun pruneExcessUnread(keep: Int, activeEntryId: Long): Int
-    @Query("DELETE FROM wear_entries WHERE read = 1 AND id != :activeEntryId AND NOT EXISTS (SELECT 1 FROM wear_mutations m WHERE m.entryId = wear_entries.id) AND NOT EXISTS (SELECT 1 FROM wear_karakeep k WHERE k.entryId = wear_entries.id AND k.state != 'SAVED') AND ((lastOpenedAt IS NULL OR lastOpenedAt < :cutoff) OR id NOT IN (SELECT id FROM wear_entries WHERE read = 1 ORDER BY COALESCE(lastOpenedAt, 0) DESC LIMIT :keep))")
-    protected abstract suspend fun pruneRead(cutoff: Long, keep: Int, activeEntryId: Long): Int
+    @Query("DELETE FROM wear_entries WHERE read = 0 AND id NOT IN (SELECT id FROM wear_entries WHERE read = 0 ORDER BY publishedAt DESC LIMIT :keep) AND id != :activeEntryId AND (undoUntil IS NULL OR undoUntil <= :now) AND NOT EXISTS (SELECT 1 FROM wear_mutations m WHERE m.entryId = wear_entries.id) AND NOT EXISTS (SELECT 1 FROM wear_karakeep k WHERE k.entryId = wear_entries.id AND k.state != 'SAVED')")
+    protected abstract suspend fun pruneExcessUnread(keep: Int, activeEntryId: Long, now: Long): Int
+    @Query("DELETE FROM wear_entries WHERE read = 1 AND id != :activeEntryId AND (undoUntil IS NULL OR undoUntil <= :now) AND NOT EXISTS (SELECT 1 FROM wear_mutations m WHERE m.entryId = wear_entries.id) AND NOT EXISTS (SELECT 1 FROM wear_karakeep k WHERE k.entryId = wear_entries.id AND k.state != 'SAVED') AND ((lastOpenedAt IS NULL OR lastOpenedAt < :cutoff) OR id NOT IN (SELECT id FROM wear_entries WHERE read = 1 ORDER BY COALESCE(lastOpenedAt, 0) DESC LIMIT :keep))")
+    protected abstract suspend fun pruneRead(cutoff: Long, keep: Int, activeEntryId: Long, now: Long): Int
 
     @Transaction
     open suspend fun enforceCachePolicy(policy: WatchCachePolicy, now: Long, activeEntryId: Long = -1): CacheEnforcementResult {
         var bytes = bodyBytes()
         var bodies = 0
         if (bytes > policy.maxBodyBytes) {
-            for (body in evictableBodies(activeEntryId)) {
+            for (body in evictableBodies(activeEntryId, now)) {
                 evictBody(body.id)
                 bytes -= body.bodyBytes
                 bodies++
                 if (bytes <= policy.maxBodyBytes) break
             }
         }
-        val unreadRows = pruneExcessUnread(policy.maxUnreadEntries, activeEntryId)
-        val readRows = pruneRead(now - policy.recentReadLifetimeMillis, policy.maxRecentReadEntries, activeEntryId)
+        val unreadRows = pruneExcessUnread(policy.maxUnreadEntries, activeEntryId, now)
+        val readRows = pruneRead(now - policy.recentReadLifetimeMillis, policy.maxRecentReadEntries, activeEntryId, now)
         deleteOrphanReaderPositions()
         bytes = bodyBytes()
         return CacheEnforcementResult(bodies, unreadRows, readRows, bytes)

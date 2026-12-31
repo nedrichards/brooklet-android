@@ -60,6 +60,7 @@ class WearContractsTest {
 
         assertFalse(result.blocks.any { it is DocumentBlock.Image })
         assertTrue(result.blocks.any { it is DocumentBlock.Caption && it.text == "Chart trends upwards" })
+        assertEquals(result.byteSize, result.blocksJson.encodeToByteArray().size)
         assertEquals(result.byteSize, WatchDocumentNormalizer.encodedSize(result.blocks))
     }
 
@@ -105,6 +106,7 @@ class WearContractsTest {
         val media = result.blocks.last() as DocumentBlock.Paragraph
         assertEquals(null, media.html)
         assertEquals(listOf(DocumentLink("Listen to audio", "/episode.mp3")), media.links)
+        assertEquals(result.byteSize, result.blocksJson.encodeToByteArray().size)
         assertEquals(result.byteSize, WatchDocumentNormalizer.encodedSize(result.blocks))
     }
 }

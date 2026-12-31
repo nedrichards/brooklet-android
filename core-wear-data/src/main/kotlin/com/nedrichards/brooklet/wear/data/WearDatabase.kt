@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WearSyncStateEntity::class,
         WearReaderPositionEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class WearDatabase : RoomDatabase() {
@@ -30,7 +30,14 @@ abstract class WearDatabase : RoomDatabase() {
                 context.applicationContext,
                 WearDatabase::class.java,
                 "brooklet-watch.db",
-            ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+        }
+
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE wear_entries ADD COLUMN undoUntil INTEGER")
+                db.execSQL("ALTER TABLE wear_entries ADD COLUMN bodyFingerprint TEXT")
+            }
         }
 
         internal val MIGRATION_1_2 = object : Migration(1, 2) {

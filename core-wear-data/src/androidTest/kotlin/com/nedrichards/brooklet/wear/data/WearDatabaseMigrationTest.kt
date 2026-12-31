@@ -31,8 +31,8 @@ class WearDatabaseMigrationTest {
             close()
         }
 
-        helper.runMigrationsAndValidate(DATABASE_NAME, 2, true, WearDatabase.MIGRATION_1_2).use { migrated ->
-            migrated.query("SELECT COUNT(*) FROM wear_entries WHERE id = 7").use { cursor ->
+        helper.runMigrationsAndValidate(DATABASE_NAME, 3, true, WearDatabase.MIGRATION_1_2, WearDatabase.MIGRATION_2_3).use { migrated ->
+            migrated.query("SELECT COUNT(*) FROM wear_entries WHERE id = 7 AND undoUntil IS NULL AND bodyFingerprint IS NULL").use { cursor ->
                 cursor.moveToFirst()
                 assertEquals(1, cursor.getInt(0))
             }
