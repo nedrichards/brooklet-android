@@ -23,7 +23,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.nedrichards.brooklet.designsystem.BrookletHeadlineRow
 import com.nedrichards.brooklet.model.Entry
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal class KeyboardListSelection {
     var selectedId by mutableStateOf<Long?>(null)
@@ -35,8 +37,21 @@ internal class KeyboardListSelection {
 private val LocalListSelection = staticCompositionLocalOf<KeyboardListSelection?> { null }
 
 @Composable
+internal fun rememberArticleRows(entries: List<Entry>): ArticleRows? {
+    val zone = java.time.ZoneId.systemDefault()
+    val today = java.time.LocalDate.now(zone)
+    val locale = androidx.compose.ui.platform.LocalLocale.current.platformLocale
+    val rows by produceState<ArticleRows?>(null, entries, zone, today, locale) {
+        value = withContext(Dispatchers.Default) {
+            ArticleRows(entries, articleDateSections(entries, today, zone, locale))
+        }
+    }
+    return rows
+}
+
+@Composable
 internal fun KeyboardArticleList(
-    entries: List<Entry>,
+    rows: ArticleRows,
     onOpen: (Entry) -> Unit,
     modifier: Modifier = Modifier,
     state: LazyListState = rememberLazyListState(),
@@ -44,26 +59,13 @@ internal fun KeyboardArticleList(
     content: LazyListScope.(List<ArticleDateSection>) -> Unit,
 ) {
     val workspace = LocalKeyboardWorkspace.current
-    val zone = java.time.ZoneId.systemDefault()
-    val today = java.time.LocalDate.now(zone)
-    val locale = androidx.compose.ui.platform.LocalLocale.current.platformLocale
-    val sections = remember(entries, zone, today, locale) { articleDateSections(entries, today, zone, locale) }
-    val ids = remember(entries) { entries.map { it.id } }
-    val positions = remember(sections) {
-        buildMap {
-            var index = 0
-            sections.forEach { section ->
-                index++ // Date heading, including the hidden leading Inbox heading.
-                section.entries.forEach { entry -> put(entry.id, index++) }
-            }
-        }
-    }
     KeyboardList(
-        ids = ids,
-        onOpen = { id -> entries.firstOrNull { it.id == id }?.let(onOpen) },
-        indexOf = { id -> positions[id] ?: 0 },
-        onCommand = { command, id -> entries.firstOrNull { it.id == id }?.let { workspace?.article?.invoke(command, it) } == true },
-        modifier = modifier, state = state, contentPadding = contentPadding, content = { content(sections) },
+        ids = rows.ids,
+        indices = rows.indices,
+        onOpen = { id -> rows.entry(id)?.let(onOpen) },
+        indexOf = { id -> rows.positions[id] ?: 0 },
+        onCommand = { command, id -> rows.entry(id)?.let { workspace?.article?.invoke(command, it) } == true },
+        modifier = modifier, state = state, contentPadding = contentPadding, content = { content(rows.sections) },
     )
 }
 
@@ -76,6 +78,7 @@ internal fun KeyboardList(
     state: LazyListState = rememberLazyListState(),
     contentPadding: PaddingValues = PaddingValues(),
     onCommand: (InputCommand, Long) -> Boolean = { _, _ -> false },
+    indices: Map<Long, Int> = remember(ids) { ids.withIndex().associate { it.value to it.index } },
     content: LazyListScope.() -> Unit,
 ) {
     var selectedId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -86,7 +89,6 @@ internal fun KeyboardList(
     val scope = rememberCoroutineScope()
     val workspace = LocalKeyboardWorkspace.current
     val currentIds by rememberUpdatedState(ids)
-    val indices = remember(ids) { ids.withIndex().associate { it.value to it.index } }
     val currentIndices by rememberUpdatedState(indices)
     val focusManager = LocalFocusManager.current
     val open by rememberUpdatedState(onOpen)

@@ -245,7 +245,7 @@ private fun SearchEntryResults(
         )
     } else {
         KeyboardArticleList(
-            entries, onOpen, Modifier.fillMaxSize().testTag("entry-list"),
+            rememberArticleRows(entries) ?: return FullScreenProgress(), onOpen, Modifier.fillMaxSize().testTag("entry-list"),
             state = listState,
         ) { sections ->
             articleItems(sections) { entry ->

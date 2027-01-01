@@ -113,8 +113,9 @@ import com.nedrichards.brooklet.model.webUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.launch
+import com.nedrichards.brooklet.model.launchReaderAction
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -196,15 +197,21 @@ fun ReaderScreen(
     val keyboard = LocalKeyboardWorkspace.current
     val contentFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     val density = LocalDensity.current
-    val keepUnread = {
-        scope.launch {
-            repository.markRead(accountId, entryId, false)
-            onKeptUnread()
-        }
-        Unit
+    val actionScope = key(accountId, entryId) { rememberCoroutineScope() }
+    val actionFailed = {
+        Toast.makeText(context.applicationContext, "Could not update article", Toast.LENGTH_LONG).show()
     }
-    val save = { scope.launch { repository.setStarred(accountId, entryId, !current.starred) }; Unit }
-    val karakeep = { scope.launch { queueBookmark(context, repository, current) }; Unit }
+    val keepUnread = {
+        actionScope.launchReaderAction(actionFailed, onKeptUnread) {
+            repository.markRead(accountId, entryId, false)
+        }
+    }
+    val save = {
+        actionScope.launchReaderAction(actionFailed) { repository.setStarred(accountId, entryId, !current.starred) }
+    }
+    val karakeep = {
+        actionScope.launchReaderAction(actionFailed) { queueBookmark(context.applicationContext, repository, current) }
+    }
     val handle: (InputCommand) -> Boolean = { command ->
         when (command) {
             InputCommand.READ -> {

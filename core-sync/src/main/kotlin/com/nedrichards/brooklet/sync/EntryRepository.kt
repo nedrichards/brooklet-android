@@ -91,10 +91,9 @@ class EntryRepository(
         dao.setStarred(accountId, entryId, starred, clock())
         scheduler.enqueueActionDelivery()
     }
-    suspend fun markAllRead(accountId: Long): List<Long> {
-        val ids = dao.unreadIds(accountId)
-        dao.setReadMany(accountId, ids, true, clock())
-        scheduler.enqueueActionDelivery()
+    suspend fun markAllRead(accountId: Long, snapshot: Set<Long>): List<Long> {
+        val ids = dao.markSnapshotRead(accountId, snapshot, clock())
+        if (ids.isNotEmpty()) scheduler.enqueueActionDelivery()
         return ids
     }
     suspend fun restoreUnread(accountId: Long, entryIds: List<Long>) {

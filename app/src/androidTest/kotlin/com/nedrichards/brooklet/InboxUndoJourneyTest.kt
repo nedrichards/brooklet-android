@@ -43,6 +43,10 @@ import com.nedrichards.brooklet.sync.SyncActivity
 import com.nedrichards.brooklet.sync.SyncScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.ForkJoinPool
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -73,15 +77,97 @@ class InboxUndoJourneyTest {
     private val application: BrookletApplication
         get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as BrookletApplication
 
+    private val queries = CountDownLatch(1)
+    private val writes = CountDownLatch(1)
+    @Volatile private var holdQueries = false
+    @Volatile private var holdWrites = false
+
     @Before fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         database = Room.inMemoryDatabaseBuilder(context, BrookletDatabase::class.java)
+            .setQueryExecutor { task ->
+                ForkJoinPool.commonPool().execute {
+                    if (holdQueries) check(queries.await(15, TimeUnit.SECONDS))
+                    task.run()
+                }
+            }
+            .setTransactionExecutor { task ->
+                ForkJoinPool.commonPool().execute {
+                    if (holdWrites) check(writes.await(15, TimeUnit.SECONDS))
+                    task.run()
+                }
+            }
             .allowMainThreadQueries()
             .build()
         scheduler = RecordingScheduler()
         repository = EntryRepository(database.dao(), scheduler) { 1234L }
         savedState = SavedStateHandle()
         undoViewModel = InboxUndoViewModel(ACCOUNT_ID, repository, savedState)
+    }
+
+    @Test fun bulkReadOnlyChangesSnapshotEntriesStillUnread() {
+        seed(entry(1, "First", 1), entry(2, "Second", 2))
+        val snapshot = runBlocking { repository.inbox(ACCOUNT_ID).first() }
+        seed(entry(2, "Second", 2, read = true), entry(3, "Arrival", 3))
+        compose.runOnIdle { undoViewModel.markAllRead(snapshot) }
+        compose.waitUntil(5_000) { undoViewModel.uiState.value.pending != null }
+        assertEquals(setOf(1L), undoViewModel.uiState.value.pending!!.entries.keys)
+        assertEquals(mapOf(1L to true), pendingReadValues())
+        assertTrue(!isRead(3))
+    }
+
+    @Test fun readerSaveSurvivesBackWhileRoomBusy() {
+        seed(entry(1, "Open me", 1))
+        showInbox()
+        compose.onNodeWithText("Open me").performClick()
+        compose.waitUntil(5_000) { isRead(1) }
+        compose.onNodeWithContentDescription("More article actions").performClick()
+        holdWrites = true
+        try {
+            compose.onNodeWithText("Save").performClick()
+            compose.onNodeWithContentDescription("Back").performClick()
+            compose.waitForIdle()
+        } finally {
+            writes.countDown()
+        }
+        compose.waitUntil(5_000) {
+            runBlocking { database.dao().entriesById(ACCOUNT_ID, listOf(1L)).single().starred }
+        }
+    }
+
+    @Test fun libraryChangesScopeAtTop() {
+        seed(*(1L..60L).map { entry(it, "Headline $it", it) }.toTypedArray())
+        showInbox()
+        compose.onNodeWithTag("destination-library").performClick()
+        compose.onNodeWithText("All articles").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("entry-list").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("entry-list").performScrollToIndex(35)
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Unread").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("entry-list").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Headline 60").assertIsDisplayed()
+    }
+
+    @Test fun pendingQueryDoesNotClaimCaughtUp() {
+        seed(entry(1, "Pending", 1))
+        holdQueries = true
+        try {
+            showInbox(waitForEntry = false)
+            compose.onNodeWithText("You’re all caught up").assertDoesNotExist()
+        } finally {
+            queries.countDown()
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("entry-1").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun refreshThatCompletesBetweenObservationsAllowsAnotherPull() {
+        seed(entry(1, "Pull", 1))
+        showInbox()
+        repeat(2) {
+            compose.onNodeWithTag("entry-list").performTouchInput { swipeDown() }
+            compose.waitForIdle()
+        }
+        assertEquals(2, scheduler.pulls)
     }
 
     private fun swipeArticle(title: String) {
@@ -566,14 +652,14 @@ class InboxUndoJourneyTest {
         compose.onNodeWithText("Today").assertIsDisplayed()
     }
 
-    private fun showInbox() {
+    private fun showInbox(waitForEntry: Boolean = true) {
         compose.setContent {
             BrookletTheme(dynamicColor = false) {
                 MainShellContent(application, ACCOUNT_ID, repository, scheduler, undoViewModel, settingsDao = database.dao())
             }
         }
         compose.waitForIdle()
-        newestSeededEntryId?.let { id ->
+        if (waitForEntry) newestSeededEntryId?.let { id ->
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("entry-$id").fetchSemanticsNodes().isNotEmpty() }
         }
     }
@@ -627,7 +713,8 @@ class InboxUndoJourneyTest {
         var immediateRequests = 0
         override fun enqueueActionDelivery() { immediateRequests += 1 }
         override fun enqueueForegroundSync() = Unit
-        override fun enqueueUserSync() = Unit
+        var pulls = 0
+        override fun enqueueUserSync() { pulls++ }
         override fun enqueueManualRefresh() = Unit
         override fun cancelImmediate() = Unit
         override fun cancelAll() = Unit

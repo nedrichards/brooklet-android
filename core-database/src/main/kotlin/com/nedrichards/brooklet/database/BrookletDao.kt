@@ -307,16 +307,28 @@ abstract class BrookletDao {
         }
     }
 
+    @Query("SELECT id FROM entries WHERE accountId = :accountId AND read = 0 AND id IN (:ids)")
+    protected abstract suspend fun unreadSnapshotIds(accountId: Long, ids: List<Long>): List<Long>
+
+    @Transaction
+    open suspend fun markSnapshotRead(accountId: Long, ids: Set<Long>, now: Long): List<Long> {
+        // Recheck membership and write the outbox in the same transaction as Undo's snapshot.
+        val changed = ids.chunked(SQLITE_BIND_CHUNK).flatMap { unreadSnapshotIds(accountId, it) }
+        changed.chunked(SQLITE_BIND_CHUNK).forEach { writeReadBatch(accountId, it, true, now) }
+        return changed
+    }
+
     @Transaction
     open suspend fun setReadMany(accountId: Long, entryIds: List<Long>, read: Boolean, now: Long) {
         entryIds.chunked(SQLITE_BIND_CHUNK).forEach { candidates ->
             val existing = existingEntryIds(accountId, candidates)
-            if (existing.isEmpty()) return@forEach
-            updateReadMany(accountId, existing, read, now)
-            upsertMutations(existing.map { entryId ->
-                PendingMutationEntity(accountId, entryId, "READ", read, now)
-            })
+            if (existing.isNotEmpty()) writeReadBatch(accountId, existing, read, now)
         }
+    }
+
+    private suspend fun writeReadBatch(accountId: Long, ids: List<Long>, read: Boolean, now: Long) {
+        updateReadMany(accountId, ids, read, now)
+        upsertMutations(ids.map { PendingMutationEntity(accountId, it, "READ", read, now) })
     }
 
     /** Coalesce repeat saves of the same canonical URL into one durable delivery. */

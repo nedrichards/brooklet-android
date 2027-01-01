@@ -153,8 +153,9 @@ internal class InboxObservationTracker(
     private var hasObservedPopulatedInbox = false
     private val recentRemovals = LinkedHashSet<Long>()
 
+    /** IDs must be in display order and remain unchanged after publication. */
     fun observe(
-        newIds: List<Long>,
+        newIds: Set<Long>,
         restoredIds: Set<Long> = emptySet(),
         reportNewEntries: Boolean = true,
     ): Int {
@@ -164,14 +165,13 @@ internal class InboxObservationTracker(
                 id !in knownCurrent && id !in recentRemovals && id !in restoredIds
             }.size
         } ?: 0 else 0
-        val newSet = newIds.toSet()
-        previous?.forEach { id -> if (id !in newSet) recentRemovals += id }
-        recentRemovals.removeAll(newSet)
+        previous?.forEach { id -> if (id !in newIds) recentRemovals += id }
+        recentRemovals.removeAll(newIds)
         while (recentRemovals.size > recentRemovalLimit) {
             recentRemovals.remove(recentRemovals.first())
         }
-        currentIds = newSet
-        if (newSet.isNotEmpty()) hasObservedPopulatedInbox = true
+        currentIds = newIds
+        if (newIds.isNotEmpty()) hasObservedPopulatedInbox = true
         return newCount
     }
 
@@ -248,19 +248,17 @@ private fun MainShellBody(
     val savedFlow = remember(accountId, repository) { repository.saved(accountId) }
     val categoriesFlow = remember(accountId, repository) { repository.categories(accountId) }
     val feedsFlow = remember(accountId, repository) { repository.feeds(accountId) }
-    val inbox by inboxFlow.collectAsStateWithLifecycle(initialValue = emptyList())
-    val savedState = if (destination == Destination.SAVED) {
-        savedFlow.collectAsStateWithLifecycle(initialValue = emptyList())
-    } else remember { mutableStateOf(emptyList()) }
-    val categoriesState = if (destination == Destination.LIBRARY && searchDestination == null) {
-        categoriesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
-    } else remember { mutableStateOf(emptyList()) }
-    val feedsState = if (destination == Destination.LIBRARY && searchDestination == null) {
-        feedsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
-    } else remember { mutableStateOf(emptyList()) }
-    val saved by savedState
-    val categories by categoriesState
-    val feeds by feedsState
+    val inboxResult = if (destination == Destination.INBOX && searchDestination == null && !settingsOpen) {
+        inboxFlow.collectAsStateWithLifecycle(initialValue = null).value
+    } else null
+    val inboxRows = inboxResult?.let { rememberArticleRows(it) }
+    val inbox = inboxRows?.entries.orEmpty()
+    val saved = if (destination == Destination.SAVED && searchDestination == null && !settingsOpen) {
+        savedFlow.collectAsStateWithLifecycle(initialValue = null).value
+    } else null
+    val libraryVisible = destination == Destination.LIBRARY && searchDestination == null && !settingsOpen
+    val categories = if (libraryVisible) categoriesFlow.collectAsStateWithLifecycle(initialValue = null).value else null
+    val feeds = if (libraryVisible) feedsFlow.collectAsStateWithLifecycle(initialValue = null).value else null
     val syncActivity by scheduler.activity.collectAsStateWithLifecycle(
         initialValue = com.nedrichards.brooklet.sync.SyncActivity(),
     )
@@ -269,7 +267,7 @@ private fun MainShellBody(
     val undoUiState by undoViewModel.uiState.collectAsStateWithLifecycle()
     val mainContentState = rememberSaveableStateHolder()
     val inboxListState = rememberLazyListState()
-    val latestInbox by rememberUpdatedState(inbox)
+    val latestInbox by rememberUpdatedState(inboxRows)
     var pendingInboxReturn by remember { mutableStateOf<InboxListPosition?>(null) }
     var inboxTopPulse by remember { mutableLongStateOf(0) }
     var inboxJumpJob by remember { mutableStateOf<Job?>(null) }
@@ -379,16 +377,15 @@ private fun MainShellBody(
         ) ?: 4_000L)
         pendingInboxReturn = null
     }
-    LaunchedEffect(pendingUndoViewportAnchor, inbox, destination) {
+    LaunchedEffect(pendingUndoViewportAnchor, inboxRows, destination) {
         val anchor = pendingUndoViewportAnchor ?: return@LaunchedEffect
-        if (destination != Destination.INBOX || !inbox.mapTo(HashSet()) { it.id }.containsAll(anchor.restoredIds)) {
+        if (destination != Destination.INBOX || inboxRows == null || !inboxRows.indices.keys.containsAll(anchor.restoredIds)) {
             return@LaunchedEffect
         }
-        val anchorIndex = inbox.indexOfFirst { it.id == anchor.entryId }
-        if (anchorIndex < 0) return@LaunchedEffect
+        val anchorIndex = inboxRows.positions[anchor.entryId] ?: return@LaunchedEffect
         withFrameNanos { }
         inboxListState.scrollToItem(
-            index = articleLazyListIndex(inbox, anchorIndex),
+            index = anchorIndex,
             scrollOffset = -anchor.itemOffset,
         )
         pendingUndoViewportAnchor = null
@@ -458,12 +455,15 @@ private fun MainShellBody(
 
     val markRead: (Entry) -> Unit = undoViewModel::markRead
     val markAllRead = { undoViewModel.markAllRead(inbox) }
-    val open: (Entry, List<Entry>) -> Unit = { entry, list -> readerOrder = list.map { it.id }; readerId = entry.id }
+    val open: (Entry, List<Entry>) -> Unit = { entry, list ->
+        readerOrder = if (list === inbox && inboxRows != null) inboxRows.ids else list.map { it.id }
+        readerId = entry.id
+    }
     val jumpInboxToTop = jump@{
         if (inboxJumpJob?.isActive == true) return@jump
         val anchor = inboxListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key is Long } ?: return@jump
         val entryId = anchor.key as Long
-        val entryIndex = inbox.indexOfFirst { it.id == entryId }.takeIf { it >= 0 } ?: return@jump
+        val entryIndex = inboxRows?.indices?.get(entryId) ?: return@jump
         val position = InboxListPosition(entryId, entryIndex, (-anchor.offset).coerceAtLeast(0))
         // The hidden leading date header still occupies a lazy-list index.
         // Use the first article's position to recognize that visual top too.
@@ -490,13 +490,11 @@ private fun MainShellBody(
         pendingInboxReturn = null
         if (position != null) {
             scope.launch {
-                val currentEntries = latestInbox
-                val targetIndex = currentEntries.indexOfFirst { it.id == position.entryId }
-                    .takeIf { it >= 0 }
-                    ?: position.fallbackIndex.coerceIn(0, currentEntries.lastIndex.coerceAtLeast(0))
-                if (currentEntries.isNotEmpty()) {
+                val current = latestInbox ?: return@launch
+                if (current.ids.isNotEmpty()) {
+                    val fallback = position.fallbackIndex.coerceIn(current.ids.indices)
                     inboxListState.animateScrollToItem(
-                        articleLazyListIndex(currentEntries, targetIndex),
+                        current.positions[position.entryId] ?: current.positions.getValue(current.ids[fallback]),
                         position.scrollOffset,
                     )
                 }
@@ -652,8 +650,8 @@ private fun MainShellBody(
             } else {
                 destinationState.SaveableStateProvider(destination.name) {
                     when (destination) {
-                        Destination.INBOX -> EntryList(
-                            entries = inbox,
+                        Destination.INBOX -> if (inboxRows == null) FullScreenProgress() else EntryList(
+                            rows = inboxRows,
                             emptyText = if (syncActivity.isActive) "No unread articles cached yet" else "You’re all caught up",
                             padding = padding,
                             triage = true,
@@ -668,13 +666,13 @@ private fun MainShellBody(
                             restoredEntryIds = undoUiState.restoredEntryIds,
                             reportNewEntries = !suppressNewEntryNotifications,
                         ) { open(it, inbox) }
-                        Destination.SAVED -> SavedList(
+                        Destination.SAVED -> if (saved == null) FullScreenProgress() else SavedList(
                             entries = saved,
                             emptyText = if (syncActivity.isActive) "No saved articles cached yet" else "Nothing saved yet",
                             padding = padding,
                             floatingUiBlocked = floatingUiBlocked,
                         ) { open(it, saved) }
-                        Destination.LIBRARY -> LibraryScreen(
+                        Destination.LIBRARY -> if (categories == null || feeds == null) FullScreenProgress() else LibraryScreen(
                             accountId = accountId,
                             repository = repository,
                             categories = categories,
@@ -763,7 +761,7 @@ private fun AppRail(selected: Destination, select: (Destination) -> Unit, compac
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun EntryList(
-    entries: List<Entry>,
+    rows: ArticleRows,
     emptyText: String,
     padding: PaddingValues,
     triage: Boolean,
@@ -793,8 +791,6 @@ internal fun EntryList(
     }
     val scope = rememberCoroutineScope()
     val refreshState = rememberPullToRefreshState()
-    var refreshAwaitingWorkManager by remember { mutableStateOf(false) }
-    val displayRefreshing = isRefreshing || refreshAwaitingWorkManager
 
     androidx.compose.runtime.LaunchedEffect(listState, triage) {
         if (!triage) return@LaunchedEffect
@@ -808,21 +804,9 @@ internal fun EntryList(
         }.collect { visible -> if (visible != null) inboxLeadingHeaderVisible = visible }
     }
 
-    // WorkManager reports the newly enqueued request asynchronously. Keep the
-    // pull indicator active through that brief hand-off, then use its state for
-    // the rest of the sync.
-    androidx.compose.runtime.LaunchedEffect(isRefreshing) {
-        if (isRefreshing) refreshAwaitingWorkManager = false
-    }
-    val requestRefresh = {
-        refreshAwaitingWorkManager = true
-        onRefresh()
-    }
-
-    androidx.compose.runtime.LaunchedEffect(entries, restoredEntryIds) {
-        val currentIds = entries.map { it.id }
+    androidx.compose.runtime.LaunchedEffect(rows, restoredEntryIds) {
         detectedNewEntries += observationTracker.observe(
-            newIds = currentIds,
+            newIds = rows.indices.keys,
             restoredIds = restoredEntryIds,
             reportNewEntries = reportNewEntries,
         )
@@ -841,28 +825,28 @@ internal fun EntryList(
 
     Box(Modifier.fillMaxSize().padding(padding)) {
         PullToRefreshBox(
-            isRefreshing = displayRefreshing,
-            onRefresh = requestRefresh,
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
             modifier = Modifier.fillMaxSize(),
             state = refreshState,
             indicator = {
                 PullToRefreshDefaults.Indicator(
                     modifier = Modifier.align(Alignment.TopCenter),
                     state = refreshState,
-                    isRefreshing = displayRefreshing,
+                    isRefreshing = isRefreshing,
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
             },
         ) {
-            if (entries.isEmpty()) {
+            if (rows.ids.isEmpty()) {
                 BrookletEmptyState(
                     text = emptyText,
                     icon = if (triage) Icons.Rounded.Inbox else Icons.Rounded.Bookmark,
                 )
             } else {
                 KeyboardArticleList(
-                    entries = entries, onOpen = onOpen,
+                    rows = rows, onOpen = onOpen,
                     modifier = Modifier.fillMaxSize().testTag("entry-list").semantics {
                         if (!atTop && onScrollToTop != null) {
                             customActions = listOf(CustomAccessibilityAction("Scroll to top") {
@@ -998,7 +982,7 @@ private fun SavedList(
         val listState = rememberLazyListState()
         Box(Modifier.fillMaxSize().padding(padding)) {
             KeyboardArticleList(
-                entries = entries, onOpen = onOpen,
+                rows = rememberArticleRows(entries) ?: return@Box FullScreenProgress(), onOpen = onOpen,
                 modifier = Modifier.fillMaxSize(),
                 state = listState,
                 contentPadding = PaddingValues(bottom = 88.dp),

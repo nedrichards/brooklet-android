@@ -47,22 +47,22 @@ internal fun articleDateSections(
     }
 }
 
-internal fun articleLazyListIndex(
-    entries: List<Entry>,
-    entryIndex: Int,
-    zoneId: ZoneId = ZoneId.systemDefault(),
-): Int {
-    if (entryIndex !in entries.indices) return 0
-    val targetId = entries[entryIndex].id
-    var lazyIndex = 0
-    articleDateSections(entries, zoneId = zoneId).forEach { section ->
-        lazyIndex += 1
-        section.entries.forEach { entry ->
-            if (entry.id == targetId) return lazyIndex
-            lazyIndex += 1
+/** Publish headlines, date headers and keyboard offsets as one consistent snapshot. */
+internal class ArticleRows(
+    val entries: List<Entry>,
+    val sections: List<ArticleDateSection>,
+) {
+    val ids = entries.map { it.id }
+    val indices = ids.withIndex().associate { it.value to it.index }
+    val positions = buildMap {
+        var index = 0
+        sections.forEach { section ->
+            index++ // The hidden leading Inbox heading also occupies a lazy-list slot.
+            section.entries.forEach { entry -> put(entry.id, index++) }
         }
     }
-    return 0
+
+    fun entry(id: Long) = indices[id]?.let(entries::get)
 }
 
 @OptIn(ExperimentalFoundationApi::class)

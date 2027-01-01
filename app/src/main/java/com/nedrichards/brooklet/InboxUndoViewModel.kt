@@ -120,7 +120,7 @@ internal class InboxUndoViewModel(
 
     private suspend fun handleMarkAllRead(entries: List<Entry>) {
         val titles = entries.filter { it.accountId == accountId }.associate { it.id to it.title }
-        runCatching { repository.markAllRead(accountId) }
+        runCatching { repository.markAllRead(accountId, titles.keys) }
             .onSuccess { ids ->
                 if (ids.isNotEmpty()) addPending(ids.associateWith { titles[it].orEmpty() })
             }

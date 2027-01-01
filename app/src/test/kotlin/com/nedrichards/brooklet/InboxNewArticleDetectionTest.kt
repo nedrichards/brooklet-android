@@ -18,9 +18,9 @@ class InboxNewArticleDetectionTest {
     @Test fun emptyComposePlaceholderDoesNotTurnInitialDatabaseHydrationIntoNewArticles() {
         val tracker = InboxObservationTracker()
 
-        assertEquals(0, tracker.observe(emptyList()))
-        assertEquals(0, tracker.observe(listOf(3L, 2L, 1L)))
-        assertEquals(1, tracker.observe(listOf(4L, 3L, 2L, 1L)))
+        assertEquals(0, tracker.observe(emptySet()))
+        assertEquals(0, tracker.observe(linkedSetOf(3L, 2L, 1L)))
+        assertEquals(1, tracker.observe(linkedSetOf(4L, 3L, 2L, 1L)))
     }
 
     @Test fun anObservedEntryRestoredByUndoIsNotReportedAsNew() {
@@ -39,42 +39,42 @@ class InboxNewArticleDetectionTest {
 
     @Test fun trackerBoundsRemovedHistoryWithoutForgettingTheLiveInbox() {
         val tracker = InboxObservationTracker(recentRemovalLimit = 8)
-        tracker.observe((1L..100L).toList())
+        tracker.observe((1L..100L).toSet())
 
         repeat(20) { removed ->
-            tracker.observe(((removed + 2L)..100L).toList())
+            tracker.observe(((removed + 2L)..100L).toSet())
         }
 
         assertEquals(8, tracker.retainedRemovalCount)
-        assertEquals(0, tracker.observe((21L..100L).toList()))
+        assertEquals(0, tracker.observe((21L..100L).toSet()))
     }
 
     @Test fun largeUndoBatchIsNotReportedAsNewWithoutRetainingItForever() {
         val tracker = InboxObservationTracker(recentRemovalLimit = 8)
-        val original = (1L..1_000L).toList()
+        val original = (1L..1_000L).toSet()
         tracker.observe(original)
-        tracker.observe(emptyList())
+        tracker.observe(emptySet())
 
-        assertEquals(0, tracker.observe(original, restoredIds = original.toSet()))
+        assertEquals(0, tracker.observe(original, restoredIds = original))
         assertEquals(0, tracker.retainedRemovalCount)
     }
 
     @Test fun trackerStillReportsGenuineLeadingInsertions() {
         val tracker = InboxObservationTracker()
-        tracker.observe(listOf(3L, 2L, 1L))
+        tracker.observe(linkedSetOf(3L, 2L, 1L))
 
-        assertEquals(2, tracker.observe(listOf(5L, 4L, 3L, 2L, 1L)))
+        assertEquals(2, tracker.observe(linkedSetOf(5L, 4L, 3L, 2L, 1L)))
     }
 
     @Test fun startupCatchUpUpdatesBaselineWithoutReportingTheCacheAsNew() {
         val tracker = InboxObservationTracker()
 
-        assertEquals(0, tracker.observe(emptyList(), reportNewEntries = false))
-        assertEquals(0, tracker.observe(listOf(3L, 2L, 1L), reportNewEntries = false))
+        assertEquals(0, tracker.observe(emptySet(), reportNewEntries = false))
+        assertEquals(0, tracker.observe(linkedSetOf(3L, 2L, 1L), reportNewEntries = false))
         assertEquals(
             0,
-            tracker.observe((144L downTo 1L).toList(), reportNewEntries = false),
+            tracker.observe((144L downTo 1L).toSet(), reportNewEntries = false),
         )
-        assertEquals(1, tracker.observe((145L downTo 1L).toList()))
+        assertEquals(1, tracker.observe((145L downTo 1L).toSet()))
     }
 }

@@ -33,9 +33,11 @@ class ArticleListSectionsTest {
             entry(1, "2026-08-23T20:00:00Z"),
         )
 
-        assertEquals(1, articleLazyListIndex(entries, 0, utc))
-        assertEquals(2, articleLazyListIndex(entries, 1, utc))
-        assertEquals(4, articleLazyListIndex(entries, 2, utc))
+        val rows = ArticleRows(entries, articleDateSections(entries, today, utc, Locale.UK))
+        assertEquals(listOf(3L, 2L, 1L), rows.ids)
+        assertEquals(mapOf(3L to 1, 2L to 2, 1L to 4), rows.positions)
+        assertEquals(entries[2], rows.entry(1))
+        assertEquals(null, rows.entry(42))
     }
 
     private fun entry(id: Long, publishedAt: String) = Entry(

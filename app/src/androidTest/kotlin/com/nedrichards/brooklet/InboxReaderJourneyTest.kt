@@ -27,6 +27,25 @@ import org.junit.Test
 class InboxReaderJourneyTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun largeListPreparationAvoidsMainThreadScans() {
+        val fixture = entry("Fixture")
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val rows = object : AbstractList<Entry>() {
+            override val size = 5000
+            override fun get(index: Int): Entry {
+                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) reads.incrementAndGet()
+                return fixture.copy(id = index.toLong())
+            }
+        }
+        compose.setContent {
+            KeyboardArticleList(rememberArticleRows(rows) ?: return@setContent, {}) { sections ->
+                item { androidx.compose.material3.Text("Prepared ${sections.sumOf { it.entries.size }}") }
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Prepared 5000").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, reads.get())
+    }
+
     @Test fun swipeStateResetDoesNotReplayWhenEntryIsReinserted() {
         val entry = entry("Inbox headline")
         var entries by mutableStateOf(listOf(entry))
@@ -35,7 +54,7 @@ class InboxReaderJourneyTest {
         compose.setContent {
             BrookletTheme(dynamicColor = false) {
                 EntryList(
-                    entries = entries,
+                    rows = rememberArticleRows(entries) ?: return@BrookletTheme,
                     emptyText = "All caught up",
                     padding = PaddingValues(),
                     triage = true,

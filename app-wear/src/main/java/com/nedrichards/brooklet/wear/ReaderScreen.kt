@@ -43,7 +43,7 @@ import com.nedrichards.brooklet.model.DocumentBlock
 import com.nedrichards.brooklet.model.webUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import com.nedrichards.brooklet.model.launchReaderAction
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -75,14 +75,13 @@ internal fun ReaderScreen(application: BrookletWearApplication, entryId: Long, i
     }
     val keepUnread: () -> Unit = {
         keepUnreadRequested = true
-        scope.launch {
-            runCatching { application.repository.setRead(entryId, false) }
-                .onFailure {
-                    if (it is CancellationException) throw it
-                    keepUnreadRequested = false
-                    Toast.makeText(context, "Could not keep this article unread", Toast.LENGTH_LONG).show()
-                }
-        }
+        scope.launchReaderAction(onFailure = {
+            keepUnreadRequested = false
+            Toast.makeText(context, "Could not keep this article unread", Toast.LENGTH_LONG).show()
+        }) { application.repository.setRead(entryId, false) }
+    }
+    val actionFailed = {
+        Toast.makeText(context.applicationContext, "Could not save article", Toast.LENGTH_LONG).show()
     }
     LaunchedEffect(entryId, entry?.bodyBytes, fetchAttempt) {
         if (entry == null) return@LaunchedEffect
@@ -177,7 +176,7 @@ internal fun ReaderScreen(application: BrookletWearApplication, entryId: Long, i
         }
         item {
             Button(
-                onClick = { scope.launch { application.repository.setStarred(entryId, !entry.starred) } },
+                onClick = { scope.launchReaderAction(actionFailed) { application.repository.setStarred(entryId, !entry.starred) } },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text(if (entry.starred) stringResource(R.string.unsave) else stringResource(R.string.save)) },
             )
@@ -185,7 +184,7 @@ internal fun ReaderScreen(application: BrookletWearApplication, entryId: Long, i
         item {
             Button(
                 enabled = karakeep?.state !in setOf("SAVED", "QUEUED"),
-                onClick = { scope.launch { application.repository.sendToKarakeep(entryId) } },
+                onClick = { scope.launchReaderAction(actionFailed) { application.repository.sendToKarakeep(entryId) } },
                 modifier = Modifier.fillMaxWidth(),
                 label = {
                     Text(

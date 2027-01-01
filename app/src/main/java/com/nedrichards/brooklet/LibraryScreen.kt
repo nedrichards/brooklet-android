@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -73,7 +74,7 @@ fun LibraryScreen(
     }
     BackHandler(enabled = nested && handleBack, onBack = goBack)
     val countsFlow = remember(accountId, repository) { repository.libraryCounts(accountId) }
-    val counts by countsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val counts = countsFlow.collectAsStateWithLifecycle(initialValue = null).value ?: return FullScreenProgress()
     val feedEntryCounts = remember(counts) { counts.associate { it.feedId to it.total } }
     val feedsByCategory = remember(feeds) { feeds.groupBy { it.categoryId } }
     val categoryEntryCounts = remember(feedEntryCounts, feedsByCategory) {
@@ -82,8 +83,8 @@ fun LibraryScreen(
     val entryCount = remember(counts) { counts.sumOf { it.total } }
     val unreadCount = remember(counts) { counts.sumOf { it.unread } }
     val rootListState = rememberLazyListState()
-    val categoryListState = rememberLazyListState()
-    val articleListState = rememberLazyListState()
+    val categoryListState = key(accountId, categoryId) { rememberLazyListState() }
+    val articleListState = key(accountId, feedId, scope) { rememberLazyListState() }
 
     Column(Modifier.fillMaxSize().padding(padding)) {
         Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -96,7 +97,7 @@ fun LibraryScreen(
                 feedId != null || scope != null -> Column {
                     // A new scope owns its result state, so a previous query's
                     // articles cannot briefly appear under the new breadcrumb.
-                    val visibleEntries = androidx.compose.runtime.key(feedId, scope) {
+                    val visibleEntries = key(accountId, feedId, scope) {
                         val entriesFlow = remember(accountId, repository, feedId, scope) {
                             repository.libraryEntries(accountId, feedId, when (scope) {
                                 EntryScope.UNREAD -> false
@@ -104,7 +105,7 @@ fun LibraryScreen(
                                 else -> null
                             })
                         }
-                        entriesFlow.collectAsStateWithLifecycle(initialValue = emptyList()).value
+                        entriesFlow.collectAsStateWithLifecycle(initialValue = null).value
                     }
                     LibraryBreadcrumb(
                         title = feedId?.let { id -> feeds.firstOrNull { it.id == id }?.title } ?: when (scope) {
@@ -115,7 +116,8 @@ fun LibraryScreen(
                         },
                         onBack = goBack,
                     )
-                    EntryResults(visibleEntries, "No cached articles here", articleListState) { onOpen(it, visibleEntries) }
+                    if (visibleEntries == null) FullScreenProgress()
+                    else EntryResults(visibleEntries, "No cached articles here", articleListState) { onOpen(it, visibleEntries) }
                 }
                 categoryId != null -> Column {
                     val category = categories.firstOrNull { it.id == categoryId }
@@ -232,7 +234,7 @@ private fun EntryResults(entries: List<Entry>, emptyText: String, listState: Laz
     if (entries.isEmpty()) {
         Text(emptyText, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp))
     } else {
-        KeyboardArticleList(entries, onOpen, Modifier.fillMaxSize().testTag("entry-list"), state = listState) { sections ->
+        KeyboardArticleList(rememberArticleRows(entries) ?: return FullScreenProgress(), onOpen, Modifier.fillMaxSize().testTag("entry-list"), state = listState) { sections ->
             articleItems(sections) { entry ->
                 Column(Modifier.animateItem()) {
                     InputHeadlineRow(

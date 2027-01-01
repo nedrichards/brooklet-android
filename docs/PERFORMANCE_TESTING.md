@@ -88,6 +88,27 @@ These are correctness checks; use the release frame benchmarks above to
 measure reader opening and swipe/Undo. Emulator timing is a regression signal,
 not evidence of physical-device battery or frame improvements.
 
+## Inbox list CPU workload
+
+Use a disposable phone emulator with the debug app and test APK installed.
+The opt-in workload creates synthetic summaries in memory. It needs no account.
+Run it separately from other instrumentation and builds on the device.
+
+```sh
+adb -s "$PHONE" shell am instrument -w -e listWorkload true \
+  -e class com.nedrichards.brooklet.ArticleListWorkloadTest \
+  com.nedrichards.brooklet.dev.test/androidx.test.runner.AndroidJUnitRunner
+adb -s "$PHONE" logcat -d -s BrookletList:I
+```
+
+Each sample removes one leading article. The workload discards five warmups,
+then takes 100 samples for lists starting at 150, 1,000 and 5,000 articles
+and 20 samples at 20,000. It reports p50/p95 thread CPU microseconds for
+preparing dates and indexes, rebuilding the ID set for arrival detection,
+and reusing the existing ordered index. Both detection paths see the same
+lists and alternate which runs first. Compare multiple runs on the same
+runtime. These timings exclude Room, rendering, scheduling and network work.
+
 ## Wear Baseline Profile
 
 Use an unlocked English-language API 33+ Wear emulator on the default ADB
