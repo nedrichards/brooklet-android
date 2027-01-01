@@ -375,7 +375,7 @@ private fun MainShellBody(
         if (destination != Destination.INBOX || inboxRows == null || !inboxRows.indices.keys.containsAll(anchor.restoredIds)) {
             return@LaunchedEffect
         }
-        val anchorIndex = inboxRows.positions[anchor.entryId] ?: return@LaunchedEffect
+        val anchorIndex = inboxRows.position(anchor.entryId) ?: return@LaunchedEffect
         withFrameNanos { }
         inboxListState.scrollToItem(
             index = anchorIndex,
@@ -487,7 +487,7 @@ private fun MainShellBody(
                 if (current.ids.isNotEmpty()) {
                     val fallback = position.fallbackIndex.coerceIn(current.ids.indices)
                     inboxListState.animateScrollToItem(
-                        current.positions[position.entryId] ?: current.positions.getValue(current.ids[fallback]),
+                        current.position(position.entryId) ?: current.positionAt(fallback),
                         position.scrollOffset,
                     )
                 }

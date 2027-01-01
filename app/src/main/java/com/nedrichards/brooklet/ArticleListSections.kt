@@ -33,17 +33,27 @@ internal fun articleDateSections(
     zoneId: ZoneId = ZoneId.systemDefault(),
     locale: Locale = Locale.getDefault(),
 ): List<ArticleDateSection> {
+    if (entries.isEmpty()) return emptyList()
     val currentYear = DateTimeFormatter.ofPattern("EEEE, d MMMM", locale)
     val earlierYear = DateTimeFormatter.ofPattern("d MMMM yyyy", locale)
-    return entries.groupBy { entry ->
-        Instant.ofEpochMilli(entry.publishedAt).atZone(zoneId).toLocalDate()
-    }.map { (date, dateEntries) ->
-        val label = when (date) {
-            today -> "Today"
-            today.minusDays(1) -> "Yesterday"
-            else -> date.format(if (date.year == today.year) currentYear else earlierYear)
+    val yesterday = today.minusDays(1)
+    // All article queries return newest first. Find each local midnight just once,
+    // including on 23- and 25-hour days, and share the immutable summary list.
+    return buildList {
+        var first = 0
+        while (first < entries.size) {
+            val date = Instant.ofEpochMilli(entries[first].publishedAt).atZone(zoneId).toLocalDate()
+            val midnight = date.atStartOfDay(zoneId).toEpochSecond()
+            var end = first + 1
+            while (end < entries.size && Math.floorDiv(entries[end].publishedAt, 1000L) >= midnight) end++
+            val label = when (date) {
+                today -> "Today"
+                yesterday -> "Yesterday"
+                else -> date.format(if (date.year == today.year) currentYear else earlierYear)
+            }
+            add(ArticleDateSection(date, label, entries.subList(first, end)))
+            first = end
         }
-        ArticleDateSection(date, label, dateEntries)
     }
 }
 
@@ -53,15 +63,22 @@ internal class ArticleRows(
     val sections: List<ArticleDateSection>,
 ) {
     val ids = entries.map { it.id }
-    val indices = ids.withIndex().associate { it.value to it.index }
-    val positions = buildMap {
+    val indices: Map<Long, Int> = LinkedHashMap<Long, Int>(ids.size).apply {
+        ids.forEachIndexed { index, id -> put(id, index) }
+    }
+    // The hidden leading Inbox heading also occupies a lazy-list slot.
+    private val positions = IntArray(entries.size).also { offsets ->
         var index = 0
-        sections.forEach { section ->
-            index++ // The hidden leading Inbox heading also occupies a lazy-list slot.
-            section.entries.forEach { entry -> put(entry.id, index++) }
+        sections.forEachIndexed { heading, section ->
+            repeat(section.entries.size) {
+                offsets[index] = index + heading + 1
+                index++
+            }
         }
     }
 
+    fun position(id: Long) = indices[id]?.let { positions[it] }
+    fun positionAt(index: Int) = positions[index]
     fun entry(id: Long) = indices[id]?.let(entries::get)
 }
 

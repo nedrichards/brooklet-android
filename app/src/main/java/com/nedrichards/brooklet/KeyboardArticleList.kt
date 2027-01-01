@@ -63,7 +63,7 @@ internal fun KeyboardArticleList(
         ids = rows.ids,
         indices = rows.indices,
         onOpen = { id -> rows.entry(id)?.let(onOpen) },
-        indexOf = { id -> rows.positions[id] ?: 0 },
+        indexOf = { id -> rows.position(id) ?: 0 },
         onCommand = { command, id -> rows.entry(id)?.let { workspace?.article?.invoke(command, it) } == true },
         modifier = modifier, state = state, contentPadding = contentPadding, content = { content(rows.sections) },
     )
