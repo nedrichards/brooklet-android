@@ -41,7 +41,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import com.nedrichards.brooklet.designsystem.BrookletHeadlineRow
 import com.nedrichards.brooklet.model.Category
 import com.nedrichards.brooklet.model.Entry
 import com.nedrichards.brooklet.model.Feed
@@ -240,7 +239,6 @@ private fun EntryResults(entries: List<Entry>, emptyText: String, listState: Laz
                     InputHeadlineRow(
                         entry = entry,
                         title = entry.title,
-                        metadata = listOf(entry.feedTitle, if (entry.read) "Read" else "Unread").filter(String::isNotBlank).joinToString(" · "),
                         onClick = { onOpen(entry) },
                         isUnread = !entry.read,
                         modifier = Modifier.testTag("entry-${entry.id}"),

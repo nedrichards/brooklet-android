@@ -201,10 +201,18 @@ internal fun Modifier.keyboardListItem(id: Long): Modifier {
 internal fun InputHeadlineRow(
     entry: Entry,
     title: String,
-    metadata: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isUnread: Boolean = true,
+    metadata: @Composable () -> Unit = {
+        Text(
+            listOf(entry.feedTitle, if (entry.read) "Read" else "Unread").filter(String::isNotBlank).joinToString(" · "),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
+    },
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val selection = LocalListSelection.current

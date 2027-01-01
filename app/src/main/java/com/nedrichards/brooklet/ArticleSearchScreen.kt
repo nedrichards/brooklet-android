@@ -253,10 +253,6 @@ private fun SearchEntryResults(
                     InputHeadlineRow(
                         entry = entry,
                         title = entry.title,
-                        metadata = listOf(
-                            entry.feedTitle,
-                            if (entry.read) "Read" else "Unread",
-                        ).filter(String::isNotBlank).joinToString(" · "),
                         onClick = { onOpen(entry) },
                         isUnread = !entry.read,
                         modifier = Modifier.testTag("entry-${entry.id}"),

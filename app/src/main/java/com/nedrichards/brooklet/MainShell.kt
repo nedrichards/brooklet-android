@@ -33,12 +33,9 @@ import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DoneAll
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
@@ -105,10 +102,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nedrichards.brooklet.model.Entry
-import com.nedrichards.brooklet.model.DeliveryState
-import com.nedrichards.brooklet.designsystem.BrookletHeadlineRow
 import com.nedrichards.brooklet.designsystem.BrookletShapes
-import com.nedrichards.brooklet.designsystem.BrookletSpacing
 import com.nedrichards.brooklet.designsystem.BrookletSnackbarHost
 import com.nedrichards.brooklet.designsystem.BrookletEmptyState
 import kotlinx.coroutines.flow.collect
@@ -118,7 +112,6 @@ import com.nedrichards.brooklet.sync.SyncScheduler
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
-import java.util.concurrent.TimeUnit
 
 private enum class Destination(val label: String, val icon: ImageVector) {
     INBOX("Inbox", Icons.Rounded.Inbox),
@@ -952,7 +945,7 @@ private fun HeadlineRow(entry: Entry, onRead: (() -> Unit)?, onOpen: () -> Unit)
     InputHeadlineRow(
         entry = entry,
         title = entry.title,
-        metadata = entryMetadata(entry),
+        metadata = { HeadlineMetadata(entry, saved = false) },
         onClick = onOpen,
         // Inbox is for quick triage; read state is expressed by membership,
         // not a heavier title. Library retains unread emphasis for browsing.
@@ -989,9 +982,10 @@ private fun SavedList(
             ) { sections ->
                 articleItems(sections) { entry ->
                     Column(Modifier.animateItem()) {
-                        InputHeadlineRow(entry, entry.title, entryMetadata(entry), { onOpen(entry) }, isUnread = !entry.read) {
-                            SavedStatus(entry.deliveryState)
-                        }
+                        InputHeadlineRow(
+                            entry, entry.title, onClick = { onOpen(entry) }, isUnread = !entry.read,
+                            metadata = { HeadlineMetadata(entry, saved = true) },
+                        )
                         HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))
                     }
                 }
@@ -1005,44 +999,5 @@ private fun SavedList(
     }
 }
 
-@Composable
-private fun SavedStatus(state: DeliveryState?) {
-    val (icon, label) = when (state) {
-        DeliveryState.QUEUED, DeliveryState.SENDING -> Icons.Rounded.CloudUpload to "Queued"
-        DeliveryState.SAVED -> Icons.Rounded.CloudDone to "Saved"
-        DeliveryState.NEEDS_ATTENTION -> Icons.Rounded.ErrorOutline to "Attention"
-        null -> Icons.Rounded.Bookmark to "Starred"
-    }
-    val attention = state == DeliveryState.NEEDS_ATTENTION
-    Surface(
-        shape = BrookletShapes.capsule,
-        color = if (attention) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = if (attention) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
-        modifier = Modifier.padding(horizontal = 8.dp),
-    ) {
-        Row(
-            Modifier.padding(
-                horizontal = BrookletSpacing.capsuleHorizontal,
-                vertical = BrookletSpacing.capsuleVertical,
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(icon, null, Modifier.width(BrookletSpacing.capsuleIcon))
-            Text(label, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 5.dp))
-        }
-    }
-}
-
-private fun entryMetadata(entry: Entry) = listOfNotNull(
-    entry.feedTitle.ifBlank { null },
-    age(entry.publishedAt),
-    entry.author?.takeIf(String::isNotBlank),
-    "${entry.readingMinutes} min",
-).joinToString(" · ")
-
-private fun age(publishedAt: Long): String {
-    val minutes = TimeUnit.MILLISECONDS.toMinutes((System.currentTimeMillis() - publishedAt).coerceAtLeast(0))
-    return when { minutes < 60 -> "${minutes.coerceAtLeast(1)}m"; minutes < 1440 -> "${minutes / 60}h"; else -> "${minutes / 1440}d" }
-}
 private fun List<Long>.before(id: Long): Long? = indexOf(id).takeIf { it > 0 }?.let { this[it - 1] }
 private fun List<Long>.after(id: Long): Long? = indexOf(id).takeIf { it >= 0 && it < lastIndex }?.let { this[it + 1] }

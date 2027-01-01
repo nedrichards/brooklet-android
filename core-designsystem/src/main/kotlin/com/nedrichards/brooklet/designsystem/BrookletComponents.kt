@@ -217,7 +217,7 @@ fun BrookletActionRow(
 @Composable
 fun BrookletHeadlineRow(
     title: String,
-    metadata: String,
+    metadata: @Composable () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isUnread: Boolean = true,
@@ -241,7 +241,7 @@ fun BrookletHeadlineRow(
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(metadata, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            metadata()
         }
         trailing()
     }

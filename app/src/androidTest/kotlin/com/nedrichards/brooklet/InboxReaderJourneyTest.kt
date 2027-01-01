@@ -2,6 +2,15 @@ package com.nedrichards.brooklet
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import com.nedrichards.brooklet.model.DeliveryState
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsDisplayed
@@ -26,6 +35,50 @@ import org.junit.Test
 
 class InboxReaderJourneyTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun inboxKeepsTheAgeAndReadingTimeWhenTheBylineNoLongerFits() {
+        var large by mutableStateOf(false)
+        val story = entry("Station").copy(
+            feedTitle = "London Below", author = "Ruth Bell",
+            publishedAt = System.currentTimeMillis() - 18 * 60_000L, readingMinutes = 11,
+        )
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(2f, if (large) 1.5f else 1f)) {
+                BrookletTheme(dynamicColor = false) {
+                    Column(Modifier.width(if (large) 260.dp else 390.dp)) {
+                        HeadlineMetadata(story, saved = false)
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Ruth Bell", substring = true).assertIsDisplayed()
+        compose.runOnIdle { large = true }
+        compose.onNodeWithText("Ruth Bell", substring = true).assertIsNotDisplayed()
+        compose.onNodeWithText("London Below").assertIsDisplayed()
+        val age = compose.onNodeWithText("18m", substring = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val duration = compose.onNodeWithText("11 min").assertIsDisplayed().getUnclippedBoundsInRoot()
+        org.junit.Assert.assertTrue(age.right <= duration.left)
+        assertEquals(age.top, duration.top)
+    }
+
+    @Test fun savedNamesDeliveryIconsAndExplainsFailedDeliveries() {
+        val story = entry("Saved").copy(author = "Ruth Bell")
+        compose.setContent {
+            BrookletTheme(dynamicColor = false) {
+                Column {
+                    HeadlineMetadata(story, saved = true)
+                    DeliveryState.entries.forEach { state ->
+                        HeadlineMetadata(story.copy(deliveryState = state), saved = true)
+                    }
+                }
+            }
+        }
+        listOf("Starred", "Queued for Karakeep", "Sending to Karakeep", "Saved to Karakeep").forEach {
+            compose.onNodeWithContentDescription(it).assertIsDisplayed()
+        }
+        compose.onNodeWithText("Couldn’t send to Karakeep").assertIsDisplayed()
+        compose.onAllNodesWithText("Ruth Bell", substring = true).assertCountEquals(0)
+    }
 
     @Test fun largeListPreparationAvoidsMainThreadScans() {
         val fixture = entry("Fixture")
