@@ -66,8 +66,11 @@ class MinifluxClient(
 
     private suspend fun version(): VersionDto = get("v1/version")
 
-    suspend fun supportsPublicSharing(): Boolean =
-        semanticParts(version().version) >= semanticParts("2.3.6")
+    suspend fun supportsPublicSharing(onVersion: suspend (String) -> Unit = {}): Boolean {
+        val serverVersion = version().version
+        onVersion(serverVersion)
+        return semanticParts(serverVersion) >= semanticParts("2.3.6")
+    }
 
     suspend fun shareEntry(entryId: Long): String {
         require(entryId > 0) { "Entry id must be positive" }

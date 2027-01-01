@@ -37,7 +37,9 @@ class MinifluxClientTest {
             server.enqueue(MockResponse().setBody("""{"version":"$version"}"""))
             assertEquals(version, client.validate().version.version)
             server.enqueue(MockResponse().setBody("""{"version":"$version"}"""))
-            val supported = client.supportsPublicSharing()
+            val observedVersions = mutableListOf<String>()
+            val supported = client.supportsPublicSharing { observedVersions.add(it) }
+            assertEquals(listOf(version), observedVersions)
             if (version == "2.3.5") assertFalse(supported) else assertTrue(supported)
             assertEquals("/v1/me", server.takeRequest().path)
             assertEquals("/v1/version", server.takeRequest().path)

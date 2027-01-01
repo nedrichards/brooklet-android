@@ -29,6 +29,18 @@ class BrookletDaoTest {
 
     @After fun tearDown() = database.close()
 
+    @Test fun serverVersionUpdateAppliesOnlyToTheOriginalAccount() = runBlocking {
+        val original = account()
+        dao.upsertAccount(original)
+        dao.updateServerVersion(original.id, original.createdAt, "2.3.7")
+        assertEquals("2.3.7", dao.observeAccount().first()?.serverVersion)
+
+        val replacement = original.copy(createdAt = original.createdAt + 1)
+        dao.upsertAccount(replacement)
+        dao.updateServerVersion(original.id, original.createdAt, "2.3.7")
+        assertEquals(replacement.serverVersion, dao.observeAccount().first()?.serverVersion)
+    }
+
     @Test fun undoRestoresInboxAndSupersedesQueuedMutation() = runBlocking {
         dao.upsertEntries(listOf(entry(accountId = 1, id = 11, read = false)))
 

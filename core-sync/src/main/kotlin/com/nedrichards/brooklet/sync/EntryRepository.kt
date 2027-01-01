@@ -1,5 +1,6 @@
 package com.nedrichards.brooklet.sync
 
+import com.nedrichards.brooklet.database.AccountEntity
 import com.nedrichards.brooklet.database.BrookletDao
 import com.nedrichards.brooklet.database.EntryRow
 import com.nedrichards.brooklet.database.PendingKarakeepEntity
@@ -120,8 +121,12 @@ class EntryRepository(
         return true
     }
 
-    suspend fun supportsPublicSharing(accountId: Long): Boolean =
-        minifluxClient(accountId).supportsPublicSharing()
+    suspend fun supportsPublicSharing(accountId: Long): Boolean {
+        val account = requireAccount(accountId)
+        return minifluxClient(account).supportsPublicSharing { version ->
+            dao.updateServerVersion(account.id, account.createdAt, version)
+        }
+    }
 
     suspend fun shareEntry(accountId: Long, entryId: Long): String =
         minifluxClient(accountId).shareEntry(entryId)
@@ -135,14 +140,20 @@ class EntryRepository(
         scheduler.enqueueManualRefresh()
     }
 
-    private suspend fun minifluxClient(accountId: Long): MinifluxClient {
+    private suspend fun requireAccount(accountId: Long): AccountEntity {
         val account = requireNotNull(dao.account()) { "No Miniflux account is configured" }
         require(account.id == accountId) { "The configured account has changed" }
-        return kotlinx.coroutines.withContext(Dispatchers.IO) {
+        return account
+    }
+
+    private suspend fun minifluxClient(accountId: Long): MinifluxClient =
+        minifluxClient(requireAccount(accountId))
+
+    private suspend fun minifluxClient(account: AccountEntity): MinifluxClient =
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
             val token = TokenCipher().decrypt(TokenCipher.Encrypted(account.tokenCiphertext, account.tokenIv))
             MinifluxClient(account.serverUrl, token)
         }
-    }
 
     private fun map(row: EntryRow, includeBlocks: Boolean) = Entry(
         id = row.id,

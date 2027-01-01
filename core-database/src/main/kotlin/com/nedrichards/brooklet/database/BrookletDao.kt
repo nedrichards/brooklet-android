@@ -24,6 +24,11 @@ abstract class BrookletDao {
     @Query("SELECT * FROM accounts WHERE id = 1") abstract fun observeAccount(): Flow<AccountEntity?>
     @Query("SELECT * FROM accounts WHERE id = 1") abstract suspend fun account(): AccountEntity?
     @Upsert abstract suspend fun upsertAccount(value: AccountEntity)
+    @Query("""
+        UPDATE accounts SET serverVersion = :version
+        WHERE id = :accountId AND createdAt = :createdAt AND serverVersion != :version
+    """)
+    abstract suspend fun updateServerVersion(accountId: Long, createdAt: Long, version: String)
     @Upsert abstract suspend fun upsertCategories(values: List<CategoryEntity>)
     @Upsert protected abstract suspend fun writeFeeds(values: List<FeedEntity>)
     open suspend fun upsertFeeds(values: List<FeedEntity>) = writeFeeds(values.map {
