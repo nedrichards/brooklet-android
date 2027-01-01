@@ -25,8 +25,8 @@ class ArticleSearchTextTest {
         assertEquals("heat pump", ArticleSearchText.normalize("Heat\t\nPump"))
     }
 
-    @Test fun escapesSqlWildcardsAndBackslashesAsLiteralText() {
-        assertEquals("%100\\% a\\_b c\\\\d%", ArticleSearchText.pattern("100% a_b c\\d"))
-        assertEquals("%a 'quote'%", ArticleSearchText.pattern("A 'quote'"))
+    @Test fun preservesPunctuationForLiteralMatching() {
+        assertEquals("100% a_b c\\d *?[]", ArticleSearchText.normalize("100% A_B C\\D *?[]"))
+        assertEquals("a 'quote'", ArticleSearchText.normalize("A 'quote'"))
     }
 }

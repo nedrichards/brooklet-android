@@ -63,7 +63,8 @@ hardware.
 The phone Library targets 10,000–20,000 cached articles. Its root uses database
 counts, and selecting a feed or read scope loads only matching body-free
 summaries through existing indexes. All-article browsing retains ordinary summary lists at this scale. Local content
-search scans normalised article text in Room, applies scope/filters before a
+search uses SQLite `instr` on normalised text for literal substring matches,
+applies scope/filters before a
 501-row query limit, and displays up to 500 body-free summaries. Reader
 next/previous and keyboard navigation keep the displayed result order. Search
 text is prepared in resumable batches after a schema upgrade; status-only sync

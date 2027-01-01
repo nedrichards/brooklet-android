@@ -39,9 +39,21 @@ class ArticleSearchDaoTest {
         assertEquals(listOf(3L), ids("café"))
         assertEquals(listOf(3L), ids("αθήνα"))
         assertEquals(listOf(3L, 2L, 1L), ids("énergie"))
-        val result = dao.observeSearchEntries(1, ArticleSearchText.pattern("heat pump"), "library").first().single()
+        val result = dao.observeSearchEntries(1, ArticleSearchText.normalize("heat pump"), "library").first().single()
         assertEquals("", result.html)
         assertEquals("[]", result.parsedBlocksJson)
+    }
+
+    @Test fun literalSubstringsCannotMatchWildcardLookalikes() = runBlocking {
+        dao.upsertEntries(listOf(
+            entry(1, "<p>100% A_B C\\D *?[x] Reykjavík 🚋</p>"),
+            entry(2, "<p>1000 A1B CD abcX Reykjavik</p>"),
+        ))
+        for (query in listOf("0%", "_", "a_b", "c\\d", "*?[x]", "KJAVÍ", "🚋")) {
+            assertEquals(query, listOf(1L), ids(query))
+        }
+        assertEquals(listOf(2L), ids("kjavi"))
+        assertEquals(listOf(2L, 1L), ids("jav"))
     }
 
     @Test fun scopesFiltersAndSavedReceiptsAreAppliedBeforeLimit() = runBlocking {
@@ -120,7 +132,7 @@ class ArticleSearchDaoTest {
 
     private suspend fun ids(query: String, scope: String = "library", read: Boolean? = null,
         savedOnly: Boolean = false, feedId: Long? = null) = dao.observeSearchEntries(
-            1, ArticleSearchText.pattern(query), scope, read, savedOnly, feedId).first().map { it.id }
+            1, ArticleSearchText.normalize(query), scope, read, savedOnly, feedId).first().map { it.id }
 
     private fun entry(id: Long, html: String) = EntryEntity(1, id, 10, "Headline $id",
         "https://example.com/$id", null, id, id, html, "[]", false, false, 1, null)

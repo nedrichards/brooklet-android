@@ -17,7 +17,4 @@ object ArticleSearchText {
         // keeping inline text together. Attributes (including alt/URLs) are omitted.
         return normalize(document.body().text())
     }
-
-    fun pattern(query: String): String = "%" + normalize(query)
-        .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 }

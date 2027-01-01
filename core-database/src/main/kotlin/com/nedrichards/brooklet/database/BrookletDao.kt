@@ -112,7 +112,8 @@ abstract class BrookletDao {
         rows.forEach { row -> updateFeedSearchTextIfUnchanged(row.accountId, row.id, row.title, row.searchTitle) }
     }
 
-    // Let SQLite short-circuit cheap filters and metadata matches before scanning bodies.
+    // Both sides are normalized. Literal substring matching avoids wildcard processing
+    // and lets SQLite short-circuit on filters and metadata before scanning bodies.
     @Query(ENTRY_SUMMARY_QUERY + """
         WHERE e.accountId = :accountId
             AND (:scope != 'inbox' OR e.read = 0)
@@ -120,11 +121,11 @@ abstract class BrookletDao {
             AND (:feedId IS NULL OR e.feedId = :feedId)
             AND ((:scope != 'saved' AND :savedOnly = 0) OR e.starred = 1 OR EXISTS (
                 SELECT 1 FROM pending_karakeep k WHERE k.accountId = e.accountId AND k.entryId = e.id))
-            AND (e.searchTitle LIKE :pattern ESCAPE '\' OR e.searchAuthor LIKE :pattern ESCAPE '\'
-                OR f.searchTitle LIKE :pattern ESCAPE '\' OR e.searchBody LIKE :pattern ESCAPE '\')
+            AND (instr(e.searchTitle, :needle) > 0 OR instr(e.searchAuthor, :needle) > 0
+                OR instr(f.searchTitle, :needle) > 0 OR instr(e.searchBody, :needle) > 0)
         ORDER BY e.publishedAt DESC, e.id DESC LIMIT 501
     """)
-    abstract fun observeSearchEntries(accountId: Long, pattern: String, scope: String,
+    abstract fun observeSearchEntries(accountId: Long, needle: String, scope: String,
         read: Boolean? = null, savedOnly: Boolean = false, feedId: Long? = null): Flow<List<EntryRow>>
 
     @Query("""

@@ -44,14 +44,15 @@ class EntryRepository(
 
     fun search(accountId: Long, query: String, scope: String, read: Boolean? = null,
         savedOnly: Boolean = false, feedId: Long? = null): Flow<ArticleSearchState> = flow {
-        if (ArticleSearchText.normalize(query).isBlank()) {
+        val needle = ArticleSearchText.normalize(query)
+        if (needle.isBlank()) {
             emit(ArticleSearchState())
         } else {
             if (dao.needsSearchPreparation(accountId)) {
                 emit(ArticleSearchState(preparing = true))
                 prepareSearch(accountId)
             }
-            emitAll(dao.observeSearchEntries(accountId, ArticleSearchText.pattern(query), scope, read, savedOnly, feedId)
+            emitAll(dao.observeSearchEntries(accountId, needle, scope, read, savedOnly, feedId)
                 .distinctUntilChanged()
                 .map { rows -> ArticleSearchState(
                     entries = rows.take(SEARCH_RESULT_LIMIT).map { map(it, includeBlocks = false) },
